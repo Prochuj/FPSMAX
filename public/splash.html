@@ -1,215 +1,148 @@
 <!doctype html>
 <!-- Startup splash: a transparent window laid over the main window's bounds.
-     A small card plays the intro, then opens up to the full bounds and hands over to the app.
-     electron/main.ts drives it through window.finish() and window.leave(). -->
+     A glass card shows the brand mark inside a filling rev counter, then opens up to the full bounds.
+     Its ground is the app's own .ambient field (src/index.css), so the hand-over has no visible cut.
+     electron/main.ts passes the theme colours in the query and calls window.finish() and window.leave(). -->
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
     <title>FPSMAX</title>
     <style>
-      :root { --accent: #5b8cff; --ink: #0a0c12; --out: cubic-bezier(0.16, 1, 0.3, 1); }
+      :root {
+        --accent: #5b8cff; --soft: #8db0ff; --bg: #080d1c; --a: #1747a8; --b: #0b5f7d; --c: #3a2a8f;
+        --out: cubic-bezier(0.23, 1, 0.32, 1);
+      }
       * { box-sizing: border-box; margin: 0; }
       html, body { height: 100%; overflow: hidden; background: transparent; user-select: none; }
-      body { font: 500 14px/1.4 'Geist', 'Segoe UI Variable Text', 'Segoe UI', sans-serif; color: #eceff5; }
+      body { font: 500 14px/1.4 'Geist', 'Segoe UI Variable Text', 'Segoe UI', sans-serif; color: #fff; }
 
+      #splash { position: fixed; inset: 0; animation: enter 520ms var(--out) both; }
+      @keyframes enter { from { opacity: 0; transform: scale(0.94); } }
+
+      /* Keep in sync with .ambient in src/index.css */
       #stage {
-        position: fixed; inset: 0; background: var(--ink);
-        --x: calc(50% - 190px); --y: calc(50% - 190px);
-        clip-path: inset(var(--y) var(--x) round 44px);
-        animation: open 820ms both;
+        --beam: color-mix(in srgb, var(--accent) 12%, transparent);
+        --beam-2: color-mix(in srgb, var(--accent) 8%, transparent);
+        position: absolute; inset: 0;
+        clip-path: inset(calc(50% - 180px) calc(50% - 180px) round 32px);
+        background:
+          linear-gradient(105.6deg, transparent 52%, var(--beam) 59%, transparent 68%),
+          linear-gradient(105.6deg, transparent 68%, var(--beam-2) 72%, transparent 77%),
+          radial-gradient(60% 75% at 30% 0%, var(--a), transparent 72%),
+          radial-gradient(55% 80% at 92% 18%, var(--b), transparent 74%),
+          radial-gradient(70% 60% at 62% 108%, var(--a), transparent 70%),
+          radial-gradient(50% 70% at 0% 90%, var(--c), transparent 75%),
+          var(--bg);
       }
-      @keyframes open {
-        0% { clip-path: inset(calc(50% - 1.5px) calc(50% - 1px) round 2px); animation-timing-function: var(--out); }
-        28% { clip-path: inset(calc(50% - 1.5px) var(--x) round 2px); animation-timing-function: cubic-bezier(0.3, 1.35, 0.5, 1); }
-        100% { clip-path: inset(var(--y) var(--x) round 44px); }
-      }
-      canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-      #rim {
-        position: fixed; left: 50%; top: 50%; width: 380px; height: 380px; margin: -190px 0 0 -190px;
-        overflow: visible; fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round;
-        animation: show 500ms 620ms both;
+      #card {
+        position: absolute; left: 50%; top: 50%; width: 360px; height: 360px; margin: -180px 0 0 -180px;
+        border-radius: 32px; border: 1px solid rgb(255 255 255 / 0.16);
+        background:
+          linear-gradient(105.6deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.02) 38%, transparent 60%),
+          radial-gradient(60% 55% at 50% 40%, color-mix(in srgb, var(--accent) 42%, transparent), transparent);
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
       }
-      #rim .base { stroke: #fff; stroke-opacity: 0.12; stroke-width: 1; }
-      #rim .run { stroke-dasharray: 0 100; transition: stroke-dasharray 900ms var(--out); filter: drop-shadow(0 0 10px var(--accent)); }
-      @keyframes show { from { opacity: 0; } }
 
-      #ui { position: fixed; left: 50%; top: 50%; width: 380px; height: 380px; margin: -190px 0 0 -190px; }
+      #gauge { position: absolute; left: 80px; top: 38px; width: 200px; height: 200px; overflow: visible; transform: rotate(135deg); }
+      #gauge circle { fill: none; stroke-width: 12; }
+      #gauge .base { stroke: rgb(255 255 255 / 0.16); }
+      #gauge .run {
+        stroke: var(--accent); stroke-dashoffset: 75; transition: stroke-dashoffset 1000ms var(--out);
+      }
+      /* Outside the mask, or the glow gets cut into ticks too */
+      #gauge .glow { filter: drop-shadow(0 0 6px var(--accent)); }
+
       #tile {
-        position: absolute; left: 130px; top: 88px; width: 120px; height: 120px; border-radius: 28px; overflow: hidden;
-        background: var(--accent); box-shadow: 0 0 70px color-mix(in srgb, var(--accent) 60%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.35);
-        animation: tile 700ms 380ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+        position: absolute; left: 136px; top: 94px; width: 88px; height: 88px; border-radius: 24px; overflow: hidden;
+        background: linear-gradient(to bottom, var(--soft), var(--accent));
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+        animation: tile 600ms 120ms var(--out) both;
       }
-      @keyframes tile { from { opacity: 0; transform: scale(0.3) rotate(-14deg); } }
-      #tile svg { position: absolute; inset: 0; animation: bar-in 520ms var(--out) both, bar-loop 1900ms 2100ms cubic-bezier(0.7, 0, 0.2, 1) infinite; }
-      #tile svg:nth-child(1) { animation-delay: 640ms, 2100ms; }
-      #tile svg:nth-child(2) { animation-delay: 740ms, 2190ms; }
-      #tile svg:nth-child(3) { animation-delay: 840ms, 2280ms; }
-      @keyframes bar-in { from { transform: translateX(-135%) skewX(-30deg); } }
-      @keyframes bar-loop {
-        0%, 30% { transform: none; opacity: 1; }
-        52% { transform: translateX(130%) skewX(-24deg); opacity: 1; }
-        52.01% { transform: translateX(130%); opacity: 0; }
-        53% { transform: translateX(-130%) skewX(-24deg); opacity: 0; }
-        53.01% { opacity: 1; }
-        76%, 100% { transform: none; opacity: 1; }
+      @keyframes tile { from { opacity: 0; transform: scale(0.8); } }
+      #tile svg { position: absolute; inset: 0; fill: var(--bg); }
+      #tile path { animation: bar 560ms var(--out) both; animation-delay: calc(260ms + var(--i) * 80ms); }
+      @keyframes bar { from { opacity: 0; transform: translateX(-14px); } }
+      /* A glint across the glass for as long as loading lasts */
+      #tile::after {
+        content: ''; position: absolute; inset: 0;
+        background: linear-gradient(105.6deg, transparent 35%, rgb(255 255 255 / 0.55) 50%, transparent 65%);
+        transform: translateX(-110%); animation: glint 1800ms 900ms cubic-bezier(0.77, 0, 0.175, 1) infinite;
       }
+      @keyframes glint { 60%, 100% { transform: translateX(110%); } }
 
-      #word { position: absolute; left: 100px; top: 240px; width: 180px; height: 31px; overflow: hidden; }
-      #word path { animation: letter 620ms var(--out) both; animation-delay: calc(980ms + var(--i) * 45ms); }
-      @keyframes letter { from { transform: translateY(26px); } }
-      #status { position: absolute; left: 0; right: 0; top: 300px; text-align: center; color: #c3cadb; animation: show 400ms 1300ms both; }
+      #word { position: absolute; left: 110px; top: 252px; width: 140px; fill: #fff; animation: rise 500ms 420ms var(--out) both; }
+      #status { position: absolute; inset: 296px 0 auto; text-align: center; color: rgb(255 255 255 / 0.78); animation: rise 500ms 500ms var(--out) both; }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
     </style>
   </head>
   <body>
-    <div id="stage"><canvas id="gl"></canvas></div>
-    <svg id="rim" viewBox="0 0 380 380">
-      <rect class="base" x="0.5" y="0.5" width="379" height="379" rx="43.5" />
-      <path class="run" pathLength="100" d="M190 1.5H335A43.5 43.5 0 0 1 378.5 45V335A43.5 43.5 0 0 1 335 378.5H45A43.5 43.5 0 0 1 1.5 335V45A43.5 43.5 0 0 1 45 1.5Z" />
-    </svg>
-    <div id="ui">
-      <!-- Logo paths: keep in sync with src/components/BrandMark.tsx -->
-      <div id="tile">
-        <svg viewBox="0 0 32 32" fill="#0a0c12"><path d="M10.78 6.75L26.18 6.75L24.78 11.75L9.38 11.75Z" /></svg>
-        <svg viewBox="0 0 32 32" fill="#0a0c12"><path d="M8.89 13.5L19.89 13.5L18.49 18.5L7.49 18.5Z" /></svg>
-        <svg viewBox="0 0 32 32" fill="#0a0c12"><path d="M7 20.25L12.4 20.25L11 25.25L5.6 25.25Z" /></svg>
+    <div id="splash">
+      <div id="stage"></div>
+      <div id="card">
+        <!-- Same rev counter as src/components/ui/RingGauge.tsx: 45 ticks over 270 degrees -->
+        <svg id="gauge" viewBox="0 0 200 200">
+          <mask id="ticks" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+            <circle cx="100" cy="100" r="92" pathLength="60" stroke="#fff" stroke-dasharray="0.55 0.45" />
+          </mask>
+          <g mask="url(#ticks)">
+            <circle class="base" cx="100" cy="100" r="92" pathLength="100" stroke-dasharray="75 100" />
+          </g>
+          <g class="glow"><g mask="url(#ticks)">
+            <circle class="run" cx="100" cy="100" r="92" pathLength="100" stroke-dasharray="75 200" />
+          </g></g>
+        </svg>
+        <!-- Logo paths: keep in sync with src/components/BrandMark.tsx -->
+        <div id="tile">
+          <svg viewBox="0 0 32 32">
+            <path style="--i: 0" d="M10.78 6.75L26.18 6.75L24.78 11.75L9.38 11.75Z" />
+            <path style="--i: 1" d="M8.89 13.5L19.89 13.5L18.49 18.5L7.49 18.5Z" />
+            <path style="--i: 2" d="M7 20.25L12.4 20.25L11 25.25L5.6 25.25Z" />
+          </svg>
+        </div>
+        <svg id="word" viewBox="0 0 131 22">
+          <path fill-rule="evenodd" d="M0 0H16V4.6H4.8V8.4H14.2V13H4.8V22H0ZM20 0H30A7.6 7.6 0 0 1 30 15.2H24.8V22H20ZM24.8 4.5V10.7H29.8A3.1 3.1 0 0 0 29.8 4.5ZM57 0V4.6H47.3A2 2 0 0 0 47.3 8.6H51.3A6.7 6.7 0 0 1 51.3 22H41V17.4H51A2.1 2.1 0 0 0 51 13.2H47.2A6.6 6.6 0 0 1 47.2 0ZM62 22V0H67.2L73.5 10.5L79.8 0H85V22H80.3V8.2L75.2 16.6H71.8L66.7 8.2V22ZM88.4 22L96.4 0H102L110 22H104.9L103.3 17.4H95.1L93.5 22ZM96.6 13.1H101.8L99.2 5.5ZM111.2 0H116.8L120.9 6.9L125 0H130.4L123.7 10.8L130.7 22H125.1L120.8 14.8L116.5 22H111L117.9 10.9Z" />
+        </svg>
+        <p id="status"></p>
       </div>
-      <svg id="word" viewBox="0 0 131 22" fill="#fff" fill-rule="evenodd">
-        <path style="--i: 0" d="M0 0H16V4.6H4.8V8.4H14.2V13H4.8V22H0Z" />
-        <path style="--i: 1" d="M20 0H30A7.6 7.6 0 0 1 30 15.2H24.8V22H20ZM24.8 4.5V10.7H29.8A3.1 3.1 0 0 0 29.8 4.5Z" />
-        <path style="--i: 2" d="M57 0V4.6H47.3A2 2 0 0 0 47.3 8.6H51.3A6.7 6.7 0 0 1 51.3 22H41V17.4H51A2.1 2.1 0 0 0 51 13.2H47.2A6.6 6.6 0 0 1 47.2 0Z" />
-        <path style="--i: 3" d="M62 22V0H67.2L73.5 10.5L79.8 0H85V22H80.3V8.2L75.2 16.6H71.8L66.7 8.2V22Z" />
-        <path style="--i: 4" d="M88.4 22L96.4 0H102L110 22H104.9L103.3 17.4H95.1L93.5 22ZM96.6 13.1H101.8L99.2 5.5Z" />
-        <path style="--i: 5" d="M111.2 0H116.8L120.9 6.9L125 0H130.4L123.7 10.8L130.7 22H125.1L120.8 14.8L116.5 22H111L117.9 10.9Z" />
-      </svg>
-      <p id="status"></p>
     </div>
 
     <script>
       const $ = (id) => document.getElementById(id);
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const accent = /^#[0-9a-f]{6}$/i.exec(new URLSearchParams(location.search).get('accent') || '')?.[0] || '#5b8cff';
-      document.documentElement.style.setProperty('--accent', accent);
+      for (const [name, value] of new URLSearchParams(location.search)) {
+        if (/^#[0-9a-f]{6}$/i.test(value)) document.documentElement.style.setProperty(`--${name}`, value);
+      }
 
-      // ---- status line and progress rim
       const LINES = ['Rozgrzewam procesor', 'Liczę klatki', 'Zbijam ping', 'Przeganiam lagi', 'Przecieram celownik', 'Budzę kartę graficzną'].sort(() => Math.random() - 0.5);
+      const progress = (share) => { document.querySelector('#gauge .run').style.strokeDashoffset = 75 * (1 - share); };
       let line = 0;
-      const run = document.querySelector('#rim .run');
-      const progress = (p) => { run.style.strokeDasharray = `${p} 100`; };
       const nextLine = () => {
         $('status').textContent = LINES[line % LINES.length] + '…';
-        $('status').animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'ease-out' });
+        if (line) $('status').animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'ease-out' });
         line += 1;
-        progress(92 * (1 - Math.pow(0.55, line)));
+        // Slows down but never claims to be done before the app is
+        progress(0.92 * (1 - Math.pow(0.5, line)));
       };
-      $('status').textContent = LINES[0] + '…';
-      let ticker;
-      setTimeout(() => { nextLine(); ticker = setInterval(nextLine, 1100); }, 700);
+      requestAnimationFrame(() => requestAnimationFrame(nextLine));
+      const ticker = setInterval(nextLine, 1000);
 
-      // ---- warp field
-      const warp = { speed: 0.22, want: 0.22, flash: 0, wantFlash: 0, fade: 0, wantFade: 0 };
-      (() => {
-        const cv = $('gl');
-        const gl = cv.getContext('webgl', { antialias: false, powerPreference: 'high-performance' });
-        if (!gl) return;
-        const FS = `precision highp float;
-          uniform vec2 res; uniform vec3 accent; uniform float dist, warp, flash, fade, t;
-          float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-          void main() {
-            vec2 p = (gl_FragCoord.xy - 0.5 * res) / 380.0 / (res.x / RESX);
-            p.y -= 0.11 * (1.0 - warp);
-            float r = length(p), a = atan(p.y, p.x) / 6.28318 + 0.5, lr = log(r + 0.0015);
-            vec3 ink = vec3(0.039, 0.047, 0.071), col = ink;
-            col += accent * exp(-r * r * 9.0) * (0.42 + 0.06 * sin(t * 2.4));
-            for (int i = 0; i < 3; i++) {
-              float fi = float(i), n = 46.0 + fi * 38.0;
-              float c = a * n + fi * 0.37, id = mod(floor(c), n) + fi * 211.0, f = abs(fract(c) - 0.5);
-              float h = h1(id), k = h1(id + 9.7);
-              float x = fract(lr * (0.32 + 0.2 * k) - dist * (0.5 + h) + h * 17.0);
-              float s = smoothstep(1.0 - mix(0.16, 0.75, warp), 1.0, x) * smoothstep(1.0, 0.975, x);
-              float w = smoothstep(0.5, 0.08, f * (1.6 - 0.5 * warp));
-              float on = step(0.42 - 0.3 * warp, k) * smoothstep(0.05, 0.42, r);
-              col += mix(accent, vec3(1.0), h * (0.35 + 0.1 * warp)) * s * w * on * (0.75 + 0.15 * warp);
-            }
-            col = mix(col, mix(accent, vec3(1.0), 0.45), clamp(flash * exp(-r * 0.75) * 1.2, 0.0, 1.0));
-            gl_FragColor = vec4(mix(col, ink, fade), 1.0);
-          }`.replace('RESX', 'cssw').replace('uniform vec2 res;', 'uniform vec2 res; uniform float cssw;');
-        const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-        const pr = gl.createProgram();
-        gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }'));
-        gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
-        gl.linkProgram(pr);
-        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(pr)); return; }
-        gl.useProgram(pr);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-        gl.enableVertexAttribArray(0);
-        gl.bindAttribLocation(pr, 0, 'p');
-        gl.vertexAttribPointer(gl.getAttribLocation(pr, 'p'), 2, gl.FLOAT, false, 0, 0);
-        const u = (n) => gl.getUniformLocation(pr, n);
-        const U = Object.fromEntries(['res', 'cssw', 'accent', 'dist', 'warp', 'flash', 'fade', 't'].map((n) => [n, u(n)]));
-        const dpr = Math.min(devicePixelRatio, 1.5);
-        cv.width = innerWidth * dpr;
-        cv.height = innerHeight * dpr;
-        gl.viewport(0, 0, cv.width, cv.height);
-        gl.uniform2f(U.res, cv.width, cv.height);
-        gl.uniform1f(U.cssw, innerWidth);
-        gl.uniform3f(U.accent, ...[1, 3, 5].map((i) => parseInt(accent.slice(i, i + 2), 16) / 255));
-        let dist = 0, last = performance.now();
-        const frame = (now) => {
-          const dt = Math.min(0.05, (now - last) / 1000);
-          last = now;
-          const ease = (v, to, rate) => v + (to - v) * (1 - Math.exp(-dt * rate));
-          warp.speed = ease(warp.speed, warp.want, 5);
-          warp.flash = ease(warp.flash, warp.wantFlash, warp.wantFlash ? 9 : 6);
-          warp.fade = ease(warp.fade, warp.wantFade, 9);
-          dist += dt * warp.speed;
-          gl.uniform1f(U.dist, dist);
-          gl.uniform1f(U.warp, Math.min(1, Math.max(0, (warp.speed - 0.22) / 1.6)));
-          gl.uniform1f(U.flash, warp.flash);
-          gl.uniform1f(U.fade, warp.fade);
-          gl.uniform1f(U.t, now / 1000);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-          requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
-      })();
-
-      // ---- the jump into the app: resolves once the stage covers the whole window
+      // Resolves once the stage covers the whole window
       window.finish = async () => {
-        await sleep(Math.max(0, 2100 - performance.now()));
+        await sleep(Math.max(0, 1700 - performance.now()));
         clearInterval(ticker);
-        progress(100);
-        run.style.transitionDuration = '260ms';
+        document.querySelector('#gauge .run').style.transitionDuration = '380ms';
+        progress(1);
         $('status').textContent = 'Gotowe';
-        const stay = { fill: 'forwards' };
-        $('tile').animate({ transform: ['none', 'scale(0.84)'] }, { duration: 260, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', ...stay });
-        await sleep(280);
-
-        warp.want = 2.4;
-        $('rim').animate({ opacity: [1, 0] }, { duration: 160, ...stay });
-        for (const id of ['word', 'status']) $(id).animate({ opacity: [1, 0] }, { duration: 160, ...stay });
-        const r = { duration: 760, easing: 'cubic-bezier(0.76, 0, 0.18, 1)', ...stay };
-        $('stage').animate({ clipPath: ['inset(calc(50% - 190px) calc(50% - 190px) round 44px)', 'inset(0px 0px round 8px)'] }, r);
-        // the mark drifts to the centre of the warp, then flies through the viewer
-        $('tile').animate(
-          [
-            { transform: 'scale(0.84)', opacity: 1 },
-            { transform: 'translateY(42px) scale(0.7)', opacity: 1, offset: 0.4, easing: 'cubic-bezier(0.7, 0, 0.9, 0.5)' },
-            { transform: 'translateY(42px) scale(7)', opacity: 0 },
-          ],
-          { duration: 760, ...stay }
-        );
-        await sleep(560);
-        warp.wantFlash = 1;
-        await sleep(280);
-        warp.wantFlash = 0;
-        warp.wantFade = 1;
-        await sleep(300);
+        await sleep(420);
+        $('card').animate({ opacity: [1, 0], transform: ['none', 'scale(1.08)'] }, { duration: 300, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+        await $('stage').animate(
+          { clipPath: ['inset(calc(50% - 180px) calc(50% - 180px) round 32px)', 'inset(0px 0px round 8px)'] },
+          { duration: 620, easing: 'cubic-bezier(0.77, 0, 0.175, 1)', fill: 'forwards' }
+        ).finished;
       };
       window.leave = async () => {
-        document.body.animate({ opacity: [1, 0] }, { duration: 320, easing: 'ease-out', fill: 'forwards' });
-        await sleep(330);
+        await $('splash').animate({ opacity: [1, 0] }, { duration: 260, easing: 'ease-out', fill: 'forwards' }).finished;
       };
     </script>
   </body>

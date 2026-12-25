@@ -28,6 +28,8 @@ export interface ThemeDefinition {
   accentSoftHex: string;
   bgHex: string;
   surfaceHex: string;
+  /** The other two ambient colours (--amb-b, --amb-c), for the startup splash */
+  glowHex: [string, string];
 }
 
 export interface AppSettings {

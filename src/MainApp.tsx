@@ -75,15 +75,7 @@ const SetupWizardModal = lazy(() =>
 
 function PageFallback() {
   return (
-    <div
-      className="frames-loader"
-      role="status"
-      aria-label="Wczytywanie"
-    >
-      <i />
-      <i />
-      <i />
-    </div>
+    <div className="gauge-loader" role="status" aria-label="Wczytywanie" />
   );
 }
 

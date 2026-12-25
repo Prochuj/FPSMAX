@@ -576,13 +576,21 @@ async function showWithSplash(win: BrowserWindow): Promise<void> {
   appReady.catch(() => undefined);
 
   try {
-    const accent = THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF';
+    const theme = THEMES.find((t) => t.id === appSettings.theme) ?? THEMES[0];
+    const query = {
+      accent: theme.accentHex,
+      soft: theme.accentSoftHex,
+      bg: theme.bgHex,
+      a: theme.surfaceHex,
+      b: theme.glowHex[0],
+      c: theme.glowHex[1],
+    };
     const devServerUrl = process.env.VITE_DEV_SERVER_URL;
     await within(
       4000,
       devServerUrl
-        ? splash.loadURL(new URL(`splash.html?accent=${encodeURIComponent(accent)}`, devServerUrl).href)
-        : splash.loadFile(path.join(__dirname, '..', 'dist', 'splash.html'), { query: { accent } })
+        ? splash.loadURL(new URL(`splash.html?${new URLSearchParams(query)}`, devServerUrl).href)
+        : splash.loadFile(path.join(__dirname, '..', 'dist', 'splash.html'), { query })
     );
     splash.showInactive();
     // A slow boot must not trap the user behind the splash.

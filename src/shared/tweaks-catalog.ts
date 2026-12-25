@@ -967,6 +967,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#8DB0FF',
     bgHex: '#080D1C',
     surfaceHex: '#1747A8',
+    glowHex: ['#0B5F7D', '#3A2A8F'],
   },
   {
     id: 'dusk',
@@ -976,6 +977,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#DCCFFF',
     bgHex: '#3B3230',
     surfaceHex: '#6D4D38',
+    glowHex: ['#59605C', '#56485B'],
   },
   {
     id: 'onyx',
@@ -985,6 +987,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#FAFAFA',
     bgHex: '#0C0C0E',
     surfaceHex: '#232327',
+    glowHex: ['#1B1B1F', '#29292E'],
   },
   {
     id: 'aurora',
@@ -994,6 +997,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#D6F76A',
     bgHex: '#1A1F1A',
     surfaceHex: '#3A4A22',
+    glowHex: ['#23463E', '#30363A'],
   },
   {
     id: 'ember',
@@ -1003,6 +1007,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#FFAB85',
     bgHex: '#241A17',
     surfaceHex: '#6A3420',
+    glowHex: ['#4E3A2A', '#472A34'],
   },
   {
     id: 'glacier',
@@ -1012,6 +1017,7 @@ export const THEMES: ThemeDefinition[] = [
     accentSoftHex: '#C3B4FF',
     bgHex: '#1C1930',
     surfaceHex: '#45368A',
+    glowHex: ['#2B3F6B', '#533260'],
   },
 ];
 
