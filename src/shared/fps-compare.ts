@@ -43,3 +43,24 @@ export function compareRuns(before: FpsSummary[], after: FpsSummary[]): FpsVerdi
   const worse = results.includes('worse');
   return { avg, low1, result: better && worse ? 'mixed' : better ? 'better' : worse ? 'worse' : 'same' };
 }
+
+export interface Limit {
+  id: 'gpu' | 'cpu' | 'ram';
+  title: string;
+  hint: string;
+}
+
+/** What holds the frame rate back, judged by how much of each frame the GPU was busy. */
+export function limitingFactor(gpuBusyPercent: number, ramPercent?: number): Limit {
+  if (ramPercent !== undefined && ramPercent >= 95) {
+    return { id: 'ram', title: 'Brakuje pamięci RAM', hint: 'Zamknij przeglądarkę i inne ciężkie programy przed grą.' };
+  }
+  if (gpuBusyPercent >= 90) {
+    return { id: 'gpu', title: 'Ogranicza karta graficzna', hint: 'Obniż rozdzielczość, cienie lub włącz DLSS albo FSR.' };
+  }
+  return {
+    id: 'cpu',
+    title: 'Ogranicza procesor lub limit FPS',
+    hint: 'Karta graficzna ma zapas. Sprawdź limit FPS i V-Sync, a potem zamknij programy w tle.',
+  };
+}

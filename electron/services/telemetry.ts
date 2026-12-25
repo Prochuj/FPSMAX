@@ -865,7 +865,7 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       category: 'security',
       title: 'Aktywna izolacja rdzenia VBS / HVCI',
       description:
-        'Zabezpieczenie oparte na wirtualizacji (VBS/Memory Integrity) jest uruchomione. W grach zależnych od CPU może obniżać wydajność o 5–15%.',
+        'Zabezpieczenie oparte na wirtualizacji (VBS/Memory Integrity) jest uruchomione. W grach zależnych od procesora może kosztować kilka procent FPS.',
       recommendation:
         'Jeśli grasz kompetytywnie i nie wymagasz izolacji rdzenia, rozważ sprawdzenie ustawień „Izolacja rdzenia” w Zabezpieczeniach Windows (uwaga: niektóre systemy korporacyjne wymagają VBS).',
       actionLabel: 'Sprawdź BIOS / Zabezpieczenia',
@@ -891,7 +891,7 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       category: 'system',
       title: 'Tryb gry Windows (Game Mode) jest wyłączony',
       description:
-        'Windows nie priorytetyzuje procesów aktywnej gry i pozwala zadaniom w tle przerywać rozgrywkę.',
+        'Windows może w trakcie gry instalować aktualizacje i uruchamiać zadania w tle.',
       recommendation: 'Włącz Tryb gry Windows w zakładce Optymalizacje.',
       actionLabel: 'Włącz Tryb gry',
       actionTarget: 'tweak:game-mode',
@@ -907,8 +907,8 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       category: 'gpu',
       title: 'Nagrywanie w tle Game DVR jest aktywne',
       description:
-        'Xbox Game Bar / Game DVR rezerwuje zasoby GPU i enkoder wideo, powodując spadki 1% Low FPS.',
-      recommendation: 'Wyłącz Game DVR w FPSMAX, aby natychmiast odciążyć GPU.',
+        'Jeśli Xbox Game Bar nagrywa rozgrywkę w tle, zajmuje enkoder i część mocy karty graficznej.',
+      recommendation: 'Wyłącz Game DVR, jeśli nie korzystasz z nagrywania w tle.',
       actionLabel: 'Wyłącz Game DVR',
       actionTarget: 'tweak:disable-game-dvr',
     });
@@ -987,7 +987,6 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       actionTarget: 'nav:system',
     });
   } else {
-    recommendedTweaks.add('disable-ram-compression');
     const configured = snap.ramConfiguredSpeedMhz ?? snap.ramSpeedMhz;
     if (
       configured !== null &&
@@ -1034,7 +1033,6 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
 
   if (isPowerSaver) {
     recommendedTweaks.add('ultimate-power-plan');
-    recommendedTweaks.add('cpu-core-unparking');
     findings.push({
       id: 'power-saver-active',
       severity: 'critical',
@@ -1047,17 +1045,15 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       actionTarget: 'tweak:ultimate-power-plan',
     });
   } else if (!isUltimateOrHigh) {
-    recommendedTweaks.add('ultimate-power-plan');
-    recommendedTweaks.add('cpu-core-unparking');
     findings.push({
       id: 'power-balanced',
-      severity: 'info',
+      severity: 'ok',
       category: 'cpu',
       title: 'Plan zasilania: Zrównoważony',
       description:
-        'Plan zrównoważony parkuje rdzenie CPU między klatkami. Dla gier kompetytywnych lepszy jest plan Najwyższa wydajność.',
-      recommendation: 'Aktywuj plan „Najwyższa wydajność” i Core Unparking.',
-      actionLabel: 'Zastosuj plan Gaming',
+        'To dobry wybór dla większości nowych procesorów, a dla Ryzenów X3D wręcz zalecany. Na starszych plan Najwyższa wydajność może wyrównać klatki.',
+      recommendation: 'Możesz porównać oba plany testem w zakładce Płynność.',
+      actionLabel: 'Włącz Najwyższą wydajność',
       actionTarget: 'tweak:ultimate-power-plan',
     });
   } else {
@@ -1097,8 +1093,6 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
 
   // 8. Network Latency Check
   if (pingMs !== null && pingMs > 70) {
-    recommendedNetTweaks.add('disable-nagle');
-    recommendedNetTweaks.add('disable-network-throttling');
     recommendedNetTweaks.add('disable-nic-power-saving');
     findings.push({
       id: 'network-high-ping',
@@ -1106,21 +1100,19 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       category: 'network',
       title: `Podwyższone opóźnienie sieci (${pingMs} ms do 1.1.1.1)`,
       description:
-        'Wysoki bazowy ping może wskazywać na połączenie Wi-Fi, oszczędzanie energii karty sieciowej lub suboptymalny routing DNS.',
-      recommendation: 'Przetestuj najszybszy DNS i włącz optymalizacje TCP/Nagle w zakładce Sieć.',
+        'Wysoki bazowy ping może wskazywać na połączenie Wi-Fi, oszczędzanie energii karty sieciowej lub niekorzystną trasę u operatora.',
+      recommendation: 'Podłącz komputer kablem i sprawdź, czy inne urządzenia nie zajmują łącza. DNS nie zmienia pingu w grze.',
       actionLabel: 'Optymalizuj sieć',
       actionTarget: 'nav:network',
     });
   } else if (pingMs !== null) {
-    recommendedNetTweaks.add('disable-nagle');
-    recommendedNetTweaks.add('disable-network-throttling');
     findings.push({
       id: 'network-ok',
       severity: 'ok',
       category: 'network',
       title: `Niskie opóźnienie bazowe (${pingMs} ms)`,
       description: 'Łącze ma stabilny czas odpowiedzi do serwerów Cloudflare (1.1.1.1).',
-      recommendation: 'Możesz dodatkowo włączyć TCPNoDelay (Nagle off) dla gier online.',
+      recommendation: 'Brak wymaganych działań.',
     });
   }
 
@@ -1143,14 +1135,13 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
 
   // 10. GPU MSI Mode (Message Signaled Interrupts)
   if (snap.gpuMsiSupported === false) {
-    recommendedTweaks.add('gpu-msi-mode');
     findings.push({
       id: 'gpu-msi-mode-off',
-      severity: 'warning',
+      severity: 'info',
       category: 'gpu',
       title: 'Tryb MSI karty graficznej wyłączony',
       description:
-        'Karta graficzna nie ma włączonego nowoczesnego trybu przerwań MSI (MSISupported=1), co może zwiększać opóźnienia DPC i micro-stuttering.',
+        'Karta graficzna nie ma włączonego nowoczesnego trybu przerwań MSI (MSISupported=1), co na starszych sterownikach może zwiększać opóźnienia.',
       recommendation:
         'Włącz „Tryb MSI dla GPU” w zakładce Gry i FPS → Optymalizacje (wymaga restartu).',
       actionLabel: 'Włącz Tryb MSI',
@@ -1176,8 +1167,6 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
     });
   }
 
-  // Always recommend core safe gaming tweaks if not already added
-  recommendedTweaks.add('mmcss-gaming-priority');
   recommendedTweaks.add('disable-delivery-optimization');
 
   // Compute audit score
@@ -1218,7 +1207,7 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
             'ostrzeżeń'
           )}`
         : '';
-    summary = `Wykryto ${critPhrase}${warnPart} — ich usunięcie da największy wzrost płynności.`;
+    summary = `Wykryto ${critPhrase}${warnPart} — od nich warto zacząć.`;
   } else if (warningCount > 0) {
     const areaPhrase = `${warningCount} ${pluralPl(
       warningCount,
@@ -1226,7 +1215,7 @@ async function runHealthAuditInternal(): Promise<HealthAuditResult> {
       'obszary',
       'obszarów'
     )}`;
-    summary = `Znaleziono ${areaPhrase} do optymalizacji. Zastosowanie rekomendowanych poprawek poprawi stabilność 1% Low FPS.`;
+    summary = `Znaleziono ${areaPhrase} do optymalizacji. Największą różnicę dają pozycje oznaczone ostrzeżeniem.`;
   }
 
   return {

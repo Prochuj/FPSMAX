@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -16,6 +17,7 @@ import { cn } from '../lib/format';
 export type NavSectionId =
   | 'dashboard'
   | 'gaming'
+  | 'fps'
   | 'storage'
   | 'network'
   | 'system'
@@ -43,6 +45,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
   {
     label: 'Optymalizacja',
     items: [
+      { id: 'fps', label: 'Płynność', icon: Activity },
       { id: 'gaming', label: 'Gry i FPS', icon: Gamepad2 },
       { id: 'network', label: 'Internet', icon: Wifi },
       { id: 'system', label: 'System', icon: Cpu },
@@ -60,7 +63,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
 
 const SETTINGS_ITEM: NavItem = { id: 'settings', label: 'Ustawienia', icon: Settings };
 
-/** Menu order; also drives Ctrl+1..8. */
+/** Menu order; also drives Ctrl+1..9. */
 export const NAV_ORDER: NavSectionId[] = [
   ...NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id)),
   SETTINGS_ITEM.id,

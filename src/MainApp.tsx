@@ -40,6 +40,9 @@ import { DashboardPage } from './pages/DashboardPage';
 const GamingPage = lazy(() =>
   import('./pages/GamingPage').then((m) => ({ default: m.GamingPage }))
 );
+const FpsPage = lazy(() =>
+  import('./pages/FpsPage').then((m) => ({ default: m.FpsPage }))
+);
 const StoragePage = lazy(() =>
   import('./pages/StoragePage').then((m) => ({ default: m.StoragePage }))
 );
@@ -198,7 +201,7 @@ export function MainApp() {
     document.documentElement.classList.toggle('glass-mode', glassEnabled);
   }, [glassEnabled]);
 
-  // Global keyboard shortcuts: Ctrl+K (Command Palette) & Ctrl+1..8 (Navigation)
+  // Global keyboard shortcuts: Ctrl+K (Command Palette) & Ctrl+1..9 (Navigation)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -618,6 +621,10 @@ export function MainApp() {
                     overlayConfig={overlayConfig}
                     onOverlayConfigChange={setOverlayConfig}
                   />
+                )}
+
+                {activeNav === 'fps' && (
+                  <FpsPage {...sharedPageProps} initialSubTab={subTabByPage.fps} />
                 )}
 
                 {activeNav === 'storage' && (

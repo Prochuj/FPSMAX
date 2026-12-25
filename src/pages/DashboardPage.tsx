@@ -42,6 +42,7 @@ import {
   Sparkline,
   type ModulePageProps,
 } from '../components/ui';
+import { SmoothnessCard } from '../components/SmoothnessCard';
 import {
   subscribeBoostActive,
   useTelemetryStore,
@@ -863,6 +864,8 @@ export function DashboardPage({
           </div>
         </div>
       )}
+
+      <SmoothnessCard onOpen={() => onNavigate('fps')} />
 
       {/* HERO CARD — 3-STATE INTELIGENTNY SKAN */}
       <Card className="p-7">

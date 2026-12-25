@@ -127,13 +127,6 @@ html.glass-mode {
     user-select: none;
   }
 
-  html.overlay-mode,
-  html.overlay-mode body,
-  html.overlay-mode #root {
-    background: transparent !important;
-    background-color: transparent !important;
-  }
-
   input,
   textarea,
   select {

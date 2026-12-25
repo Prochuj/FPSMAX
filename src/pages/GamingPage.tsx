@@ -35,6 +35,7 @@ import type {
   OverlayConfig,
   ProcessPriorityLevel,
   TweakCategory,
+  TweakEvidence,
   TweakState,
 } from '../shared/types';
 import { cn } from '../lib/format';
@@ -82,6 +83,12 @@ const LAUNCHER_LABELS: Record<DetectedGame['launcher'], string> = {
   custom: 'Własna',
 };
 
+const EVIDENCE_LABELS: Record<TweakEvidence, string> = {
+  works: 'Działa',
+  depends: 'Zależy od komputera',
+  cosmetic: 'Bez wpływu na FPS',
+};
+
 const PRIORITY_OPTIONS: { value: ProcessPriorityLevel; label: string }[] = [
   { value: 'normal', label: 'Normalny' },
   { value: 'above_normal', label: 'Powyżej norm.' },
@@ -90,8 +97,8 @@ const PRIORITY_OPTIONS: { value: ProcessPriorityLevel; label: string }[] = [
 
 const AFFINITY_OPTIONS: { value: CpuAffinityProfile; label: string }[] = [
   { value: 'default', label: 'Wszystkie rdzenie' },
-  { value: 'no-cpu0', label: 'Izolacja CPU 0' },
-  { value: 'performance-cores', label: 'Rdzenie P-Cores' },
+  { value: 'no-cpu0', label: 'Bez rdzenia 0' },
+  { value: 'performance-cores', label: 'Tylko rdzenie P (Intel)' },
 ];
 
 const CROSSHAIR_STYLES: { id: CrosshairStyle; label: string }[] = [
@@ -1318,9 +1325,10 @@ export function GamingPage({
                             <Badge tone="warning">Admin</Badge>
                           ) : tweak.requiresReboot ? (
                             <Badge tone="info">Wymaga restartu</Badge>
-                          ) : tweak.impact === 'high' ? (
-                            <Badge tone="accent">{tweak.benefitBadge}</Badge>
                           ) : null}
+                          <Badge tone={tweak.evidence === 'works' ? 'accent' : 'neutral'}>
+                            {EVIDENCE_LABELS[tweak.evidence]}
+                          </Badge>
                         </div>
                         <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
                           {tweak.description}
@@ -1663,7 +1671,7 @@ export function GamingPage({
                   Auto-Boost podczas gry
                 </h2>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  Automatycznie podnosi priorytet wykrytej gry, czyści RAM i usypia aplikacje tła.
+                  Po wykryciu gry podnosi jej priorytet i, jeśli chcesz, wstrzymuje programy w tle. Po wyjściu z gry wszystko wraca.
                 </p>
               </div>
               <Switch
@@ -1694,7 +1702,7 @@ export function GamingPage({
                       Zegar jądra 0.5 ms
                     </div>
                     <div className="text-[13.5px] text-[var(--text-muted)]">
-                      Równiejsze klatki i niższy input lag
+                      Pomaga grom z niedokładnym limiterem FPS
                       {autoBoost?.timerResolutionMs != null &&
                         ` (${autoBoost.timerResolutionMs.toFixed(2)} ms)`}
                     </div>
@@ -1714,7 +1722,7 @@ export function GamingPage({
                     Czyszczenie RAM przy starcie gry
                   </div>
                   <div className="text-[13.5px] text-[var(--text-muted)]">
-                    Zwalnia nieaktywną pamięć aplikacji w tle
+                    Tylko gdy wolne jest mniej niż 15% pamięci
                   </div>
                 </div>
                 <Switch
@@ -1766,7 +1774,7 @@ export function GamingPage({
               <label className="flex flex-col gap-1.5">
                 <span className="text-sm text-[var(--text-muted)]">Rdzenie CPU</span>
                 <select
-                  value={autoBoost?.config.cpuAffinityProfile ?? 'no-cpu0'}
+                  value={autoBoost?.config.cpuAffinityProfile ?? 'default'}
                   onChange={(e) =>
                     patchAutoBoost({
                       cpuAffinityProfile: e.target.value as CpuAffinityProfile,
@@ -1858,7 +1866,7 @@ export function GamingPage({
                   </h2>
                 </div>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  Przezroczysty pasek wydajności i celownik ekranowy. Skrót zmienisz w Ustawieniach.
+                  FPS, czujniki i celownik nad grą. Działa w trybie okna bez ramek; w wyłącznym pełnym ekranie Windows jej nie pokaże.
                 </p>
               </div>
               <Switch
@@ -1871,7 +1879,7 @@ export function GamingPage({
             <div className="flex flex-col gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-[var(--text-primary)]">
-                  Pasek telemetrii HUD
+                  Pasek z danymi
                 </span>
                 <Switch
                   checked={effectiveOverlay.showHud}
@@ -1883,6 +1891,8 @@ export function GamingPage({
               <div className="flex flex-wrap gap-2">
                 {(
                   [
+                    ['showFps', 'FPS i 1% low'],
+                    ['showGraph', 'Wykres klatek'],
                     ['showCpu', 'CPU'],
                     ['showGpu', 'GPU'],
                     ['showRam', 'RAM'],
@@ -2102,7 +2112,7 @@ export function GamingPage({
                   </h2>
                 </div>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  Porównaj wydajność CPU, RAM i 3D WebGL przed i po optymalizacji.
+                  Szybki test CPU, RAM i WebGL. Wpływ zmian na grę sprawdzisz w zakładce Płynność.
                 </p>
               </div>
               <Button

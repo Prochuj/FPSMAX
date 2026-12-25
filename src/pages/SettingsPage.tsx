@@ -30,7 +30,7 @@ const OVERLAY_HOTKEYS = ['Alt+I', 'Alt+O', 'Alt+F10', 'Ctrl+Shift+O'];
 
 const KEY_HINTS = [
   { label: 'Wyszukiwanie w całej aplikacji', keys: 'Ctrl+K' },
-  { label: 'Przejście do sekcji menu', keys: 'Ctrl+1–8' },
+  { label: 'Przejście do sekcji menu', keys: 'Ctrl+1–9' },
 ];
 
 function resolveTab(subTab?: string): SettingsTabId | null {
@@ -163,7 +163,7 @@ export function SettingsPage({
     });
 
   const toggle = (
-    key: 'startWithWindows' | 'startupAnimation' | 'minimizeToTray' | 'autoStartBoost',
+    key: 'startWithWindows' | 'startupAnimation' | 'minimizeToTray' | 'autoStartBoost' | 'measureFps',
     label: string
   ) => (
     <Switch
@@ -222,6 +222,12 @@ export function SettingsPage({
               description="Czyści pamięć RAM i DNS przy każdym uruchomieniu aplikacji."
             >
               {toggle('autoStartBoost', 'Boost przy starcie')}
+            </Row>
+            <Row
+              title="Mierz FPS w grach"
+              description="FPSMAX zapisuje płynność każdej sesji dłuższej niż minuta. Pomiar nie ingeruje w grę."
+            >
+              {toggle('measureFps', 'Mierz FPS w grach')}
             </Row>
           </Section>
 

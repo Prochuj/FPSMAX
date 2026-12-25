@@ -67,12 +67,13 @@ function saveTests(tests: FpsTest[]): void {
   emit('fps:tests', tests);
 }
 
-export function createFpsTest(input: Pick<FpsTest, 'game' | 'change' | 'tweakId' | 'seconds'>): FpsTest {
+export function createFpsTest(input: Pick<FpsTest, 'game' | 'change' | 'tweakId' | 'tweakEnable' | 'seconds'>): FpsTest {
   const test: FpsTest = {
     id: randomUUID(),
     game: String(input.game).slice(0, 120),
     change: String(input.change).slice(0, 160),
     tweakId: input.tweakId ? String(input.tweakId) : null,
+    tweakEnable: Boolean(input.tweakEnable),
     seconds: Math.min(300, Math.max(15, Math.round(Number(input.seconds) || 45))),
     createdAt: new Date().toISOString(),
     before: [],

@@ -19,6 +19,11 @@ files:
   - "!node_modules/**/*"
   - "!**/*.map"
   - "!**/*.d.ts"
+extraResources:
+  - from: engine/target/release/fpsmax-engine.exe
+    to: engine/fpsmax-engine.exe
+  - from: vendor/presentmon
+    to: engine
 win:
   target:
     - nsis

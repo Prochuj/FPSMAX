@@ -196,13 +196,23 @@ export function CommandPalette({
         onSelect: () => onNavigate('dashboard'),
       },
       {
+        id: 'nav-fps',
+        group: 'Nawigacja i moduły',
+        title: 'Płynność',
+        subtitle: 'FPS na żywo, test zmiany i historia sesji',
+        keywords: 'fps plynnosc klatki frametime 1% low test porownanie historia',
+        icon: Activity,
+        shortcut: 'Ctrl+2',
+        onSelect: () => onNavigate('fps'),
+      },
+      {
         id: 'nav-gaming',
         group: 'Nawigacja i moduły',
         title: 'Gry i FPS — Optymalizacje',
-        subtitle: '43 bezpieczne ustawienia Windows, AI i gier',
+        subtitle: 'Ustawienia Windows z oceną, czy coś dają',
         keywords: 'gry fps tweaki optymalizacje windows ai copilot msi',
         icon: Gamepad2,
-        shortcut: 'Ctrl+2',
+        shortcut: 'Ctrl+3',
         onSelect: () => onNavigate('gaming', 'tweaks'),
       },
       {
@@ -266,7 +276,7 @@ export function CommandPalette({
         subtitle: 'TEMP, shadery GPU, przeglądarki i launchery',
         keywords: 'dysk miejsce czyszczenie smieci temp',
         icon: HardDrive,
-        shortcut: 'Ctrl+5',
+        shortcut: 'Ctrl+6',
         onSelect: () => onNavigate('storage', 'clean'),
       },
       {
@@ -312,7 +322,7 @@ export function CommandPalette({
         subtitle: 'Test serwerów gamingowych EU, jitter i utrata pakietów',
         keywords: 'internet ping siec jitter utrata pakietow',
         icon: Wifi,
-        shortcut: 'Ctrl+3',
+        shortcut: 'Ctrl+4',
         onSelect: () => onNavigate('network', 'ping'),
       },
       {
@@ -349,7 +359,7 @@ export function CommandPalette({
         subtitle: 'Zarządzaj programami uruchamianymi z Windows',
         keywords: 'system autostart uruchamianie start',
         icon: Cpu,
-        shortcut: 'Ctrl+4',
+        shortcut: 'Ctrl+5',
         onSelect: () => onNavigate('system', 'startup'),
       },
       {
@@ -395,7 +405,7 @@ export function CommandPalette({
         subtitle: 'Historia zmian, punkt przywracania i Watchdog',
         keywords: 'bezpieczenstwo kopie zapasowe przywracanie backup watchdog',
         icon: Shield,
-        shortcut: 'Ctrl+7',
+        shortcut: 'Ctrl+8',
         onSelect: () => onNavigate('safety', 'backups'),
       },
       {
@@ -423,7 +433,7 @@ export function CommandPalette({
         subtitle: 'Autostart, motyw, skróty klawiszowe i profil',
         keywords: 'motywy wyglad ustawienia szklo glass',
         icon: Settings,
-        shortcut: 'Ctrl+8',
+        shortcut: 'Ctrl+9',
         onSelect: () => onNavigate('settings', 'general'),
       },
     ];

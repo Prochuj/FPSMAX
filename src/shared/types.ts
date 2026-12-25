@@ -227,7 +227,8 @@ export type TweakCategory =
   | 'update'
   | 'visual';
 
-export type TweakImpact = 'high' | 'medium' | 'low';
+/** What the change is really worth in games: a certain effect, one that needs the right PC, or none. */
+export type TweakEvidence = 'works' | 'depends' | 'cosmetic';
 export type TweakRisk = 'safe' | 'moderate';
 
 export interface TweakDefinition {
@@ -235,7 +236,7 @@ export interface TweakDefinition {
   name: string;
   description: string;
   category: TweakCategory;
-  impact: TweakImpact;
+  evidence: TweakEvidence;
   risk: TweakRisk;
   requiresAdmin: boolean;
   requiresReboot?: boolean;
@@ -400,6 +401,8 @@ export interface FpsTest {
   game: string;
   change: string;
   tweakId: string | null;
+  /** State the tweak is switched to between the two sides. */
+  tweakEnable: boolean;
   seconds: number;
   createdAt: string;
   before: FpsSummary[];
@@ -632,7 +635,7 @@ export interface NetworkTweakDefinition {
   id: string;
   name: string;
   description: string;
-  impact: TweakImpact;
+  evidence: TweakEvidence;
   requiresAdmin: boolean;
   recommended: boolean;
   benefitBadge: string;
@@ -976,7 +979,7 @@ export interface FpsmaxApi {
   clearFpsSessions: () => Promise<void>;
   getFpsTests: () => Promise<FpsTest[]>;
   onFpsTestsChange: (cb: (tests: FpsTest[]) => void) => () => void;
-  createFpsTest: (test: Pick<FpsTest, 'game' | 'change' | 'tweakId' | 'seconds'>) => Promise<FpsTest>;
+  createFpsTest: (test: Pick<FpsTest, 'game' | 'change' | 'tweakId' | 'tweakEnable' | 'seconds'>) => Promise<FpsTest>;
   deleteFpsTest: (id: string) => Promise<void>;
   /** Arms the in-game hotkey for this test; null disarms it. */
   armFpsTest: (arm: { id: string; side: FpsTestSide } | null) => Promise<ActionResult>;

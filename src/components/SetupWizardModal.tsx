@@ -34,7 +34,7 @@ const GOALS: {
   {
     id: 'gaming',
     title: 'Gry i FPS',
-    description: 'Maksymalna płynność, niższy input lag i stabilne 1% low w grach.',
+    description: 'Więcej mocy dla gry i mniej zadań w tle.',
     icon: Gamepad2,
   },
   {
