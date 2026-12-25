@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="pl" data-type="software" data-radius="soft" data-buttons="solid" data-tone="dark" data-motion>
+<head>
+<meta charset="utf-8">
+<script>
+// Animations always play, also when the system asks for reduced motion (owner's decision).
+(() => {
+  const mm = window.matchMedia.bind(window);
+  if (!mm('(prefers-reduced-motion: reduce)').matches) return;
+  const swap = q => q.replace(/\(prefers-reduced-motion:\s*reduce\)/g, '(min-width: 99999px)').replace(/\(prefers-reduced-motion:\s*no-preference\)/g, '(min-width: 0px)');
+  window.matchMedia = q => mm(swap(q));
+  const walk = list => { for (const r of list) { if (r.media && /reduced-motion/.test(r.media.mediaText)) r.media.mediaText = swap(r.media.mediaText); if (r.styleSheet) read(r.styleSheet); if (r.cssRules) walk(r.cssRules); } };
+  const read = s => { try { walk(s.cssRules); } catch {} };
+  const all = () => [...document.styleSheets].forEach(read);
+  document.addEventListener('load', e => { if (e.target.tagName === 'LINK') all(); }, true);
+  document.addEventListener('DOMContentLoaded', all);
+  addEventListener('load', all);
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FPSMAX: optymalizator Windows dla graczy</title>
+<meta name="description" content="FPSMAX ustawia Windows pod gry, mierzy ping, czyści dysk i pozwala cofnąć zmiany. Pobierz na Windows 10 i 11.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="FPSMAX: optymalizator Windows dla graczy">
+<meta property="og:description" content="Ustawia Windows pod gry, mierzy ping, czyści dysk i pozwala cofnąć zmiany.">
+<meta property="og:image" content="https://fpsmax-app.web.app/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0a0c12">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  color-scheme: dark;
+  --p-bg: #0a0c12; --p-surface: #12151d; --p-ink: #eceff5; --p-muted: #9aa2b4;
+  --p-accent: #5b8cff; --p-accent-ink: #0a0c12; --p-action: #5b8cff; --p-action-ink: #0a0c12;
+  --p-inv-bg: #eceff5; --p-inv-surface: #dadde3; --p-inv-ink: #0a0c12; --p-inv-muted: #55575e;
+  --p-inv-accent: #0a0c12; --p-inv-accent-ink: #eceff5; --p-inv-action: #0a0c12; --p-inv-action-ink: #eceff5;
+  --font-display: "Archivo", system-ui, sans-serif;
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Consolas, monospace;
+  --display-weight: 600;
+  --display-tracking: -0.025em;
+  --display-tracking-xl: -0.03em;
+}
+</style>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<style>
+  .logo { display: block; height: 22px; width: auto; }
+  h1, h2, .game span, .score b, .mo-wh__text { font-family: var(--font-display); font-stretch: 118%; }
+
+  /* cobalt ground: hero and close */
+  .cobalt { --bg: #739eff; --surface: #8fb3ff; --ink: #0a0c12; --muted: #0a0c12; --line: rgb(10 12 18 / .28); --action: #0a0c12; --action-ink: #fff; background-color: #739eff; color: #0a0c12; }
+  .hero.cobalt { overflow: hidden; isolation: isolate; }
+  .hero__ground { position: absolute !important; inset: var(--nav-h, 72px) 0 0; z-index: 0; }
+  .hero.cobalt > .wrap { position: static; }
+  .hero.cobalt .hero-text { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; }
+  .hero__head { align-items: start; }
+  .hero.cobalt h1 { font-size: clamp(34px, 5vw, 74px); line-height: .98; letter-spacing: -.035em; max-width: none; }
+  .hero__side { display: grid; gap: 20px; padding-top: 6px; }
+  .hero.cobalt .hero__side > * { max-width: none; width: 100%; }
+  .hero__side p { margin: 0; font-size: 19px; line-height: 1.45; color: #0a0c12; }
+  .hero__app { flex: 1 1 0; min-height: 240px; margin: 44px 0 calc(24px - var(--hpadb, 64px)); border-radius: 16px; overflow: hidden; position: relative; background: #0a0c12; box-shadow: 0 0 0 1px rgb(10 12 18 / .5), 0 -10px 70px rgb(10 12 18 / .28); }
+  .hero__app img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+
+  /* one-click boost */
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; align-content: stretch; }
+  .steps li { position: relative; display: grid; gap: 6px; align-content: center; padding: 18px 0; border-top: 2px solid rgb(255 255 255 / .14); }
+  .steps li::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 2px; background: var(--p-accent); scale: 0 1; transform-origin: 0 0; transition: scale .5s cubic-bezier(.22,1,.36,1); }
+  .steps li.on::before { scale: 1; }
+  .steps h3 { margin: 0; font: 600 clamp(22px, 2.4vw, 34px)/1.15 var(--font-display); font-stretch: 114%; letter-spacing: -.025em; transition: color .3s; }
+  .steps li.on h3 { color: var(--p-accent); }
+  .steps p { margin: 0; font-size: 17px; }
+  .boost { position: relative; overflow: hidden; border-radius: var(--r-lg); min-height: 590px; }
+  .boost svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .boost .pr { stroke-dasharray: 100; stroke-dashoffset: 100; transition: stroke-dashoffset .5s cubic-bezier(.22,1,.36,1); }
+  .skh { display: grid; gap: var(--s-4); max-width: 720px; }
+  .bgo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 16px; }
+
+  /* modes */
+  .modes { display: flex; gap: 24px; border: 0; margin: 0; padding: 0; min-width: 0; }
+  .mode { position: relative; flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: auto 1fr auto; gap: 20px; padding: 28px; border-radius: var(--r-lg); background: var(--p-surface); color: #eceff5; overflow: hidden; transition: flex-grow .5s cubic-bezier(.22,1,.36,1), background-color .3s, color .3s; }
+  .mode:has(:checked) { flex-grow: 1.75; background: var(--m); color: #0a0c12; }
+  .mode input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; cursor: pointer; border-radius: inherit; z-index: 1; }
+  .mode input { color: inherit; } .mode input:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
+  .mode b { font: 600 clamp(26px, 2.3vw, 33px)/1.1 var(--font-display); font-stretch: 112%; letter-spacing: -.03em; }
+  .mode svg { width: 100%; height: 100%; min-height: 110px; max-height: 250px; align-self: center; }
+  .mode dl { margin: 0; display: grid; gap: 12px; }
+  .mode dt { font-size: 14px; } .mode dd { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.3; }
+
+  .shotframe { position: relative; overflow: hidden; border-radius: var(--r-lg); background: #739eff; }
+  .shotframe img { position: absolute; left: 40px; top: 40px; width: calc(100% - 40px); height: calc(100% - 40px); object-fit: cover; object-position: 0 0; border-radius: 14px 0 0 0; }
+
+  /* memory map */
+  .mem { position: relative; overflow: hidden; border-radius: var(--r-lg); background: #0c0f17; min-height: 300px; }
+  .mem svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .mem rect { fill: var(--a); transition: fill .35s calc(var(--x) * 22ms); }
+  .mem.on rect { fill: var(--b); }
+  .mrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
+  .mrow ul { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; padding: 0; font-size: 16px; }
+  .mrow li { display: flex; align-items: center; gap: 10px; }
+  .mrow li::before { content: ""; width: 18px; height: 18px; border-radius: 5px; background: var(--c); }
+  .mrow .btn { min-width: 168px; }
+
+  /* game wall */
+  .games { display: flex; flex-wrap: wrap; gap: 0 26px; margin: 0; padding: 0; border: 0; min-width: 0; align-content: start; }
+  .game { position: relative; display: block; }
+  .game input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; cursor: pointer; border-radius: 8px; }
+  .game input:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+  .game span { display: block; font-size: clamp(22px, 2.72vw, 39.5px); font-weight: 600; line-height: 1.5; letter-spacing: -.03em; color: #7a8399; transition: color .18s; pointer-events: none; }
+  .game input:hover + span { color: #eceff5; }
+  .game input:checked + span { color: var(--p-accent); }
+  .preset { background: var(--p-accent); color: #0a0c12; border-radius: var(--r-lg); padding: 28px; align-self: start; display: grid; gap: 20px; min-height: 360px; align-content: space-between; }
+  .preset h3 { font: 600 30px/1.1 var(--font-display); font-stretch: 112%; letter-spacing: -.02em; margin: 0; color: inherit; }
+  .preset dl { margin: 0; display: grid; gap: 14px; }
+  .preset dt { font-size: 14px; }
+  .preset dd { margin: 0; font-size: 19px; font-weight: 500; overflow-wrap: anywhere; }
+  .preset dd.o { font: 500 15px/1.5 var(--font-mono); }
+
+  /* shooting range */
+  .range { position: relative; overflow: hidden; border-radius: var(--r-lg); background: #0c1324; min-height: 300px; touch-action: manipulation; user-select: none; }
+  .range > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .range.on > svg { cursor: none; }
+  .section-head.rh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 32px; max-width: none; }
+  .bgo span:empty { display: none; }
+  .hud { display: flex; flex-wrap: wrap; gap: 4px 24px; font: 500 18px/1.4 var(--font-mono); color: #eceff5; }
+  .hud b { font-weight: 500; color: #9aa2b4; margin-right: 6px; }
+  .hud i { font-style: normal; }
+  .xh .go { white-space: nowrap; min-height: 44px; }
+  .score { position: absolute; left: 0; right: 0; top: 24%; margin: 0; text-align: center; pointer-events: none; color: #eceff5; font-size: 17px; }
+  .score b { display: block; font-weight: 600; font-size: clamp(56px, 8vw, 112px); line-height: 1; letter-spacing: -.04em; }
+  .range.on .score { display: none; }
+  @keyframes pop { from { scale: 0 } }
+  .tg { transform-box: fill-box; transform-origin: center; animation: pop .16s cubic-bezier(.22,1,.36,1); }
+  .xh { display: flex; flex-wrap: wrap; gap: 12px 36px; align-items: end; margin-bottom: 20px; }
+  .xh fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .xh legend, .xh label.t { font: 500 14px/1.4 var(--font-text); padding: 0; margin-bottom: 8px; display: block; }
+  .xh .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .xh .opt { position: relative; }
+  .xh .opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; background: none; border-radius: 10px; cursor: pointer; }
+  .xh .opt input:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+  .xh .opt span { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgb(255 255 255 / .16); font-size: 14px; transition: background-color .15s, border-color .15s; pointer-events: none; }
+  .xh .opt input:hover + span { background: rgb(255 255 255 / .07); }
+  .xh .opt input:checked + span { border-color: var(--p-accent); background: rgb(91 140 255 / .16); }
+  .xh .opt--c span::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--c); }
+  .xh .sz { flex: 1 1 140px; }
+  .xh input[type=range] { display: block; width: 100%; height: 44px; margin: 0; accent-color: var(--p-accent); }
+
+  #funkcje .mo-pc__visual { background: #739eff; padding: 32px 0 0 32px; }
+  #funkcje .mo-pc__visual > img { width: 100%; height: 100%; object-fit: cover; object-position: 0 0; border-radius: 12px 0 0 0; }
+
+  /* chapters at rest (reduced motion): two full screens with large pictures */
+  @media (min-width: 1024px) {
+    main > section#funkcje:not(.is-live) { min-height: 200svh; }
+    #funkcje:not(.is-live) .mo-pc__steps { grid-template-columns: 1fr 1fr; gap: 265px var(--gutter); }
+    #funkcje:not(.is-live) .mo-pc__step { border: 0; padding: 0; }
+    #funkcje:not(.is-live) .mo-pc__step:first-child { grid-column: 1 / -1; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); }
+    #funkcje:not(.is-live) .mo-pc__step:not(:first-child) { grid-template-columns: 1fr; align-content: start; }
+    #funkcje:not(.is-live) .mo-pc__step:not(:first-child) .mo-pc__visual { grid-column: 1; grid-row: auto; margin-top: var(--s-5); }
+    #funkcje:not(.is-live) .mo-pc__step:not(:first-child) p { min-height: 3.2em; }
+    #funkcje:not(.is-live) .mo-pc__step h3 { font: 600 32px/1.15 var(--font-display); font-stretch: 112%; letter-spacing: -.02em; }
+    #funkcje:not(.is-live) .mo-pc__visual { height: 60svh; }
+    #funkcje:not(.is-live) .mo-pc__visual > img { aspect-ratio: auto; height: 100%; max-height: none; }
+  }
+
+  /* light band */
+  #cofanie { --bg: #eceff5; --ink: #0a0c12; --muted: #454b5a; --accent: #1f55d8; background: #eceff5; color: #0a0c12; }
+  #cofanie .mo-wh__text { max-width: none; font-size: clamp(30px, 4.3vw, 62px); line-height: 1.08; letter-spacing: -.03em; margin: 0; }
+  #cofanie .fill { margin-top: var(--s-7); position: relative; overflow: hidden; border-radius: var(--r-lg); background: #0a0c12; }
+  #cofanie .fill img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+
+  #pytania .faq { display: grid; grid-template-columns: 1fr 1fr; gap: 24px var(--gutter, 24px); }
+  #pytania .faq > .faq__item { border: 0; border-top: 2px solid var(--p-accent); border-radius: 0; padding: 24px 0; min-height: 320px; align-content: start; gap: 16px; }
+  #pytania .faq > .faq__item p { font-size: 20px; line-height: 1.5; }
+  #pytania .faq > .faq__item h3 { font: 600 30px/1.15 var(--font-display); font-stretch: 110%; letter-spacing: -.02em; }
+
+  .dl code { font: 400 13px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+  .close__word svg { display: block; width: 100%; height: auto; }
+  .closing p.close__word { font-size: 0; line-height: 0; }
+
+  /* motion */
+  .hero__app { container-type: size; }
+  .ghost { display: none; }
+  .nav__link[aria-current] { color: var(--p-accent); }
+  .toast { position: fixed; z-index: 60; right: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 48px)); padding: 18px 20px; border-radius: 14px; background: #eceff5; color: #0a0c12; font-size: 16px; line-height: 1.45; box-shadow: 0 12px 50px rgb(0 0 0 / .4); }
+  .boost { cursor: pointer; }
+  .boost svg > .r1, .boost svg > .r2, .boost svg > .r3, .boost svg > .core { transform: translate(calc(var(--px, 0) * var(--k) * 1px), calc(var(--py, 0) * var(--k) * 1px)); transition: transform .35s cubic-bezier(.22,1,.36,1); }
+  .r1 { --k: 16; } .r2 { --k: 32; } .r3 { --k: 50; } .core { --k: 72; }
+  #bolt { transform-box: fill-box; transform-origin: center; }
+  .mode::after { content: ""; position: absolute; inset: -20% auto -20% -60%; width: 50%; background: rgb(255 255 255 / .45); transform: skewX(-18deg); opacity: 0; pointer-events: none; }
+  .scan__veil, .scan__beam { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+  .scan__veil { background: rgb(8 12 26 / .78); backdrop-filter: blur(7px); }
+  .scan__beam { inset: 0 auto 0 0; width: 4px; background: #fff; box-shadow: 0 0 0 2px #5b8cff, 0 0 60px 16px #5b8cff; }
+  .mem svg { touch-action: pan-y; cursor: crosshair; }
+  .mem rect { transform-box: fill-box; transform-origin: center; }
+  .mem rect.f, .mem.on rect.f { fill: #171c28; transition-delay: 0s; }
+  .mrow span { font-size: 16px; color: var(--p-muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+  .close__word svg { overflow: visible; } .close__word path { transition: translate .3s cubic-bezier(.22,1,.36,1); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html:focus-within { scroll-behavior: smooth; }
+    .toast:not([hidden]) { animation: toast .4s cubic-bezier(.22,1,.36,1); }
+    @keyframes toast { from { opacity: 0; translate: 0 24px } }
+    .boost.run #bolt { animation: shake .12s linear infinite; }
+    @keyframes shake { 25% { translate: -4px 2px } 75% { translate: 4px -2px } }
+    .boost.run :is(.r1, .r2, .r3) { animation: pulse .7s ease-in-out infinite alternate; transform-origin: 260px 290px; }
+    @keyframes pulse { to { scale: 1.06 } }
+    .mode.flash::after { animation: flash .7s cubic-bezier(.3,0,.2,1); }
+    @keyframes flash { from { left: -60%; opacity: 1 } to { left: 120%; opacity: 1 } }
+    .shotframe.run .scan__veil { animation: veil 2.6s linear; }
+    .shotframe.run .scan__beam { animation: beam 2.6s linear; }
+    @keyframes veil { from { opacity: 1; left: 0 } to { opacity: 1; left: 100% } }
+    @keyframes beam { from { opacity: 1; left: 0 } to { opacity: 1; left: 100% } }
+    .steps li.on h3 { animation: nudge .5s cubic-bezier(.22,1,.36,1); }
+    @keyframes nudge { from { translate: -14px 0 } }
+    .game span { transition: color .18s, translate .25s cubic-bezier(.22,1,.36,1); }
+    .game:hover span { translate: 0 -3px; }
+
+    /* the hero shows a Boost being clicked: three rounds, then it rests */
+    @container (min-width: 700px) and (min-aspect-ratio: 8/5) {
+      .ghost { display: block; position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 8 / 5; pointer-events: none; }
+      .ghost i { position: absolute; border-radius: 10px; opacity: 0; box-shadow: inset 0 0 0 2px #8fb3ff; background: rgb(91 140 255 / .3); animation: lit 8s 1.2s 3 both; }
+      .ghost i:nth-child(1) { left: 37.2%; top: 26.1%; width: 11.9%; height: 5.6%; --s: 0s; }
+      .ghost i:nth-child(n+2) { top: 41%; width: 18.6%; height: 5.5%; animation-name: lit; }
+      .ghost i:nth-child(2) { left: 19.7%; animation-delay: 1.6s; } .ghost i:nth-child(3) { left: 39.2%; animation-delay: 2s; }
+      .ghost i:nth-child(4) { left: 58.7%; animation-delay: 2.4s; } .ghost i:nth-child(5) { left: 78.2%; animation-delay: 2.8s; }
+      @keyframes lit { 0%, 27% { opacity: 0 } 30%, 62% { opacity: 1 } 72%, 100% { opacity: 0 } }
+      .ghost svg { position: absolute; width: 34px; height: 34px; opacity: 0; animation: cur 8s 1.2s 3 both cubic-bezier(.45,0,.2,1); }
+      @keyframes cur { 0% { left: 74%; top: 50%; opacity: 0 } 6% { left: 74%; top: 50%; opacity: 1 } 24% { left: 43%; top: 29%; scale: 1 } 27% { left: 43%; top: 29%; scale: .78 } 30% { left: 43%; top: 29%; scale: 1 } 64% { left: 47%; top: 34%; opacity: 1 } 74%, 100% { left: 60%; top: 46%; opacity: 0 } }
+    }
+  }
+
+  @media (min-width: 640px) and (max-width: 1023px) {
+    .hero__side { margin-top: 24px; }
+    .preset { min-height: 0; }
+    .boost { min-height: 280px; margin-top: 16px; }
+    .modes { gap: 12px; } .mode, .mode:has(:checked) { flex-grow: 1; padding: 18px; } .mode b { font-size: 18px; } .mode dd { font-size: 16px; }
+  }
+  @media (max-width: 639px) {
+    .hero__side { margin-top: 18px; gap: 16px; } .hero__side p { font-size: 17px; }
+    .hero__app { margin-top: 26px; margin-bottom: -24px; }
+    main > section:is(#boost, #tryby) { height: auto; min-height: 100lvh; }
+    main > section:is(#boost, #tryby) > .wrap { height: auto; }
+    .hud { gap: 4px 16px; font-size: 16px; }
+    .boost { min-height: 300px; margin-top: 12px; }
+    .steps li { padding: 12px 0; } .steps p { font-size: 16px; }
+    .modes { flex-direction: column; gap: 12px; } .mode { flex: none; grid-template: none / minmax(0, 1fr); gap: 12px; padding: 20px; } .mode svg { min-height: 0; height: 150px; } main > section#tryby > .wrap > .modes { flex: none; height: auto; } .mode dl { grid-column: 1 / -1; gap: 6px; } .mode dl > div { display: flex; justify-content: space-between; gap: 16px; } .mode dd { font-size: 15px; text-align: right; }
+    .shotframe img { left: 16px; top: 16px; width: calc(100% - 16px); height: calc(100% - 16px); }
+    .games { gap: 0 16px; } .game span { line-height: 44px; font-size: 22px; }
+    .preset { min-height: 0; padding: 20px; gap: 12px; } .preset h3 { font-size: 24px; } .preset dl { gap: 6px; }
+    main > section:is(#gry, #strzelnica, #pytania) { height: auto; min-height: 100lvh; }
+    main > section:is(#gry, #strzelnica, #pytania) > .wrap { height: auto; }
+    main > section#strzelnica > .wrap > .fill { flex: none; height: 440px; }
+    .xh .opt span { padding: 0 11px; font-size: 13px; } .xh .opts { gap: 8px; }
+    #pytania .faq { grid-template-columns: 1fr; gap: 12px; }
+    #pytania .faq > .faq__item { min-height: 0; padding: 16px 0; gap: 10px; } #pytania .faq > .faq__item h3 { font-size: 21px; } #pytania .faq > .faq__item p { font-size: 17px; }
+  }
+  @media (max-width: 359px) { .nav .logo { height: 16px; } .nav__bar { gap: 8px; } .nav .nav__actions .btn { padding-inline: 10px; } }
+</style>
+</head>
+<body>
+<!-- type: software. The client's Cobalt is the ground of the hero and the close.
+     effect: fluted-glass (hero). moments: pinned-chapters (#funkcje), word-highlight (#cofanie) -->
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Przejdź do treści</a>
+    <a class="nav__logo" href="#top" aria-label="FPSMAX, początek strony"><img class="logo" src="img/logo.svg" alt="FPSMAX" width="154" height="22"></a>
+    <nav class="nav__links" aria-label="Główne">
+      <div class="nav__item"><a class="nav__link" href="#boost">Boost</a></div>
+      <div class="nav__item"><a class="nav__link" href="#tryby">Tryby</a></div>
+      <div class="nav__item"><a class="nav__link" href="#skan">Skan</a></div>
+      <div class="nav__item"><a class="nav__link" href="#ram">RAM</a></div>
+      <div class="nav__item"><a class="nav__link" href="#gry">Gry</a></div>
+      <div class="nav__item"><a class="nav__link" href="#strzelnica">Strzelnica</a></div>
+      <div class="nav__item"><a class="nav__link" href="#pytania">Pytania</a></div>
+    </nav>
+    <div class="nav__actions"><a class="btn btn--primary" href="#pobierz">Pobierz FPSMAX</a></div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero cobalt" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero__ground" aria-hidden="true" data-fx="fluted-glass" data-fx-seed="12" data-fx-palette='{"bg":"#739eff","surface":"#8fb3ff","ink":"#6f9bff","muted":"#82aaff","accent":"#b4ccff","accentInk":"#0a0c12"}'></div><div class="hero-text">
+      <div class="grid hero__head">
+        <h1 id="hero-h" class="span-7">Optymalizacja komputera jednym kliknięciem</h1>
+        <div class="hero__side span-5">
+          <p>FPSMAX zwalnia RAM, czyści dysk i ustawia Windows pod gry. Pobierasz 74 MB, a nowe wersje pobierają się same.</p>
+          <div class="btn-row"><a class="btn btn--primary" href="https://github.com/Prochuj/FPSMAX/releases/latest/download/FPSMAX-Setup.exe" download>Pobierz FPSMAX<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
+        </div>
+      </div>
+      <div class="hero__app"><img src="img/pulpit.webp" width="2560" height="1600" fetchpriority="high" alt="Pulpit FPSMAX: ocena komputera 86 na 100 oraz obciążenie procesora, pamięci, karty graficznej i ping"><div class="ghost" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><svg viewBox="0 0 24 24"><path fill="#fff" stroke="#0a0c12" stroke-width="1.4" stroke-linejoin="round" d="M4 2.5 20 11l-7 2.1L9.6 20z"/></svg></div></div>
+    </div></div>
+  </section>
+
+  <section class="section" id="boost" aria-labelledby="boost-h">
+    <div class="wrap">
+      <div class="section-head rh"><h2 id="boost-h">Szybki Boost przed grą</h2><div class="bgo"><span id="b-s" role="status">To pokaz. Nic nie zmieni w komputerze.</span><button class="btn btn--primary" type="button" id="b-go">Pokaż Szybki Boost</button></div></div>
+      <div class="grid">
+        <ol class="steps span-7" id="steps">
+          <li><h3>Zwalnia pamięć RAM</h3><p>Odbiera ją programom, które jej teraz nie używają.</p></li>
+          <li><h3>Usuwa pliki tymczasowe</h3><p>Czyści folder TEMP na Twoim koncie.</p></li>
+          <li><h3>Odświeża DNS</h3><p>Usuwa zapamiętane adresy serwerów.</p></li>
+          <li><h3>Włącza ustawienia pod gry</h3><p>Do 9 zmian: Tryb gry, plan zasilania, priorytet procesora.</p></li>
+        </ol>
+        <div class="boost span-5" id="boost-v">
+          <svg viewBox="0 0 520 580" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Postęp pokazu Szybkiego Boostu"><path fill="#739eff" d="M0 0h520v580H0z"/><circle class="r1" cx="260" cy="290" r="380" fill="#82a9ff"/><circle class="r2" cx="260" cy="290" r="290" fill="#93b5ff"/><circle class="r3" cx="260" cy="290" r="214" fill="#abc6ff"/><g fill="none" stroke="#0a0c12" stroke-width="22"><circle cx="260" cy="290" r="170" stroke-opacity=".14"/><circle class="pr" id="b-p" cx="260" cy="290" r="170" pathLength="100" transform="rotate(-90 260 290)"/></g><g class="core"><g transform="translate(152 182) scale(9)"><path id="bolt" fill="#0a0c12" d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></g></g></svg>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="tryby" aria-labelledby="tryby-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="tryby-h">Trzy tryby pracy komputera</h2></div>
+      <fieldset class="modes fill" aria-label="Tryb pracy">
+        <label class="mode" style="--m:#739eff"><input type="radio" name="m" checked><b>Gry</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Gry"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="100 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
+          <dl><div><dt>Plan zasilania</dt><dd>Najwyższa wydajność</dd></div><div><dt>Ustawienia Windows</dt><dd>31</dd></div><div><dt>Co robi</dt><dd>Cała moc idzie w grę</dd></div></dl></label>
+        <label class="mode" style="--m:#eceff5"><input type="radio" name="m"><b>Zbalansowany</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Zbalansowany"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="60 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
+          <dl><div><dt>Plan zasilania</dt><dd>Zrównoważony</dd></div><div><dt>Ustawienia Windows</dt><dd>13</dd></div><div><dt>Co robi</dt><dd>Moc do gier, zwykły Windows</dd></div></dl></label>
+        <label class="mode" style="--m:#8fd6b4"><input type="radio" name="m"><b>Oszczędzanie</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Oszczędzanie"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="28 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
+          <dl><div><dt>Plan zasilania</dt><dd>Oszczędzanie energii</dd></div><div><dt>Ustawienia Windows</dt><dd>9</dd></div><div><dt>Co robi</dt><dd>Cisza i dłuższa bateria</dd></div></dl></label>
+      </fieldset>
+    </div>
+  </section>
+
+  <section class="section" id="skan" aria-labelledby="skan-h">
+    <div class="wrap">
+      <div class="section-head rh"><div class="skh"><h2 id="skan-h">Inteligentny Skan całego komputera</h2><p>Sprawdza wydajność, dysk, ping i ustawienia. Ty zaznaczasz, co poprawić.</p></div><div class="bgo"><span id="s-s" role="status"></span><button class="btn btn--primary" type="button" id="s-go">Pokaż skan</button></div></div>
+      <div class="fill shotframe" id="scan"><picture><source media="(max-width: 639px)" srcset="img/skan-tel.webp" width="760" height="1103"><img src="img/skan.webp" width="2400" height="1300" loading="lazy" alt="Wyniki Inteligentnego Skanu: miejsce do odzyskania, zalecane optymalizacje oraz pamięć RAM i DNS"></picture><div class="scan__veil"></div><div class="scan__beam"></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="ram" aria-labelledby="ram-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="ram-h">Auto-Boost oddaje RAM grze</h2><p>Sam wykrywa grę, czyści pamięć i usypia wybrane programy. Po wyjściu z gry wznawia je.</p></div>
+      <div class="mrow"><ul><li style="--c:#5b8cff">Gra</li><li style="--c:#3c4763">Programy w tle</li><li style="--c:#171c28">Wolna pamięć</li></ul><span id="m-n">Przejedź po mapie, aby zwolnić pamięć</span><button class="btn btn--primary" type="button" id="m-go">Uruchom grę</button></div>
+      <div class="fill mem" id="mem"><svg id="m-s" viewBox="0 0 1280 440" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Mapa pamięci RAM przed uruchomieniem gry i po nim"></svg></div>
+    </div>
+  </section>
+
+  <section class="section" id="gry" aria-labelledby="gry-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="gry-h">Gotowe ustawienia dla 20 gier</h2></div>
+      <div class="grid" id="gf">
+        <fieldset class="games span-7" aria-label="Gra">
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -novid -nojoy +fps_max 0 -noreflex" checked><span>Counter-Strike 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="Bez zmian"><span>VALORANT</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES -NOSPLASH -PREFERREDPROCESSOR 4"><span>Fortnite</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="Bez zmian"><span>League of Legends</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="+fps_max unlimited -novid -high -forcenovsync"><span>Apex Legends</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -noInGameDOF -ignoreDifferentVideoCard"><span>GTA V i FiveM</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="Bez zmian"><span>Minecraft</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="Bez zmian"><span>Roblox</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high"><span>Rainbow Six Siege</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="-high -gc.buffer 2048 -graphics.vm_fov_scale false"><span>Rust</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="Bez zmian"><span>Overwatch 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="--launcher-skip"><span>Cyberpunk 2077</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES -malloc=system"><span>PUBG</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -nomovie"><span>Rocket League</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="Bez zmian"><span>Warzone</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="Bez zmian"><span>Escape from Tarkov</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES"><span>Marvel Rivals</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="-high -novid -map dota"><span>Dota 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="--use-d3d11"><span>Helldivers 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -novid"><span>Deadlock</span></label>
+        </fieldset>
+        <div class="preset span-5" aria-live="polite">
+          <h3 id="g-n">Counter-Strike 2</h3>
+          <dl><div><dt>Priorytet procesu</dt><dd id="g-p">Wysoki</dd></div><div><dt>Rdzenie procesora</dt><dd id="g-a">Wszystkie oprócz pierwszego</dd></div><div><dt>Opcje startowe</dt><dd id="g-o" class="o">-high -novid -nojoy +fps_max 0 -noreflex</dd></div></dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="strzelnica" aria-labelledby="strzelnica-h">
+    <div class="wrap">
+      <div class="section-head rh"><h2 id="strzelnica-h">Wypróbuj celownik na strzelnicy</h2><div class="hud"><span><b>Czas</b><i id="r-t">15 s</i></span><span><b>Trafienia</b><i id="r-h">0</i></span><span><b>Rekord</b><i id="r-b">0</i></span></div></div>
+      <div class="xh" id="xh">
+        <fieldset><legend>Kształt</legend><div class="opts">
+          <label class="opt"><input type="radio" name="s" value="cross" checked><span>Krzyżyk</span></label>
+          <label class="opt"><input type="radio" name="s" value="dot"><span>Kropka</span></label>
+          <label class="opt"><input type="radio" name="s" value="circle"><span>Okrąg</span></label>
+          <label class="opt"><input type="radio" name="s" value="chevron"><span>Szewron</span></label>
+        </div></fieldset>
+        <fieldset><legend>Kolor</legend><div class="opts">
+          <label class="opt opt--c" style="--c:#34d399"><input type="radio" name="c" value="#34d399" checked><span>Zielony</span></label>
+          <label class="opt opt--c" style="--c:#facc15"><input type="radio" name="c" value="#facc15"><span>Żółty</span></label>
+          <label class="opt opt--c" style="--c:#ffffff"><input type="radio" name="c" value="#ffffff"><span>Biały</span></label>
+        </div></fieldset>
+        <div class="sz"><label class="t" for="xh-size">Rozmiar</label><input id="xh-size" name="z" type="range" min="6" max="30" value="16"></div>
+        <button class="btn btn--primary go" type="button" id="r-go">Zagraj 15 sekund</button>
+      </div>
+      <div class="fill range" id="range">
+        <svg id="rs" viewBox="0 0 1280 520" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Strzelnica z trzema tarczami i wybranym celownikiem">
+          <path fill="#0c1324" d="M0 0h1280v520H0z"/>
+          <path fill="#101a33" d="M0 0 400 150V350L0 520ZM1280 0 880 150V350L1280 520Z"/>
+          <path fill="#16244a" d="M0 520 400 350H880L1280 520Z"/>
+          <path fill="#1c2f63" d="M400 150h480v200H400z"/>
+          <g stroke="#5b8cff" stroke-opacity=".38" fill="none"><path d="M0 520 400 350M1280 520 880 350M0 0 400 150M1280 0 880 150M400 150h480v200H400zM320 520 520 350M640 520V350M960 520 760 350M100 478H1180M220 427H1060M310 388H970M200 75V435M1080 75V435M310 116V388M970 116V388"/></g>
+          <path fill="#5b8cff" d="M520 40h240l-30 26H550z"/>
+          <g id="tgs"><circle cx="640" cy="250" r="34" fill="#ff6b4a"/><circle cx="640" cy="250" r="12" fill="#ffd9ce"/><circle cx="520" cy="200" r="24" fill="#ff6b4a"/><circle cx="520" cy="200" r="8" fill="#ffd9ce"/><circle cx="760" cy="300" r="24" fill="#ff6b4a"/><circle cx="760" cy="300" r="8" fill="#ffd9ce"/></g>
+          <g id="xo" fill="none" stroke-width="3" transform="translate(640 250)"></g>
+        </svg>
+        <div class="score" id="r-s" role="status"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="funkcje" style="--h: 2" data-moment="pinned-chapters" aria-labelledby="funkcje-h">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <h2 id="funkcje-h">Internet, dysk i autostart</h2>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step"><h3>Sprawdź ping</h3><p>Testy do serwerów gier i porównanie pięciu serwerów DNS. Najszybszy włączasz od razu.</p><figure class="mo-pc__visual"><img src="img/internet.webp" srcset="img/internet-720.webp 720w, img/internet.webp 2160w" sizes="(max-width: 639px) 90vw, 860px" width="2160" height="1520" loading="lazy" alt="Wynik testu: średni ping 15 ms, zero utraconych pakietów"></figure></li>
+          <li class="mo-pc__step"><h3>Odzyskaj miejsce</h3><p>Pliki tymczasowe, stare shadery, duplikaty i duże pliki. Zaznaczasz, co ma zniknąć.</p><figure class="mo-pc__visual"><img src="img/dysk.webp" srcset="img/dysk-720.webp 720w, img/dysk.webp 2160w" sizes="(max-width: 639px) 90vw, 860px" width="2160" height="1520" loading="lazy" alt="Czyszczenie dysku: 5,06 GB do odzyskania"></figure></li>
+          <li class="mo-pc__step"><h3>Wyłącz zbędny start</h3><p>Zdecyduj, które programy uruchamiają się razem z Windows.</p><figure class="mo-pc__visual"><img src="img/system.webp" srcset="img/system-720.webp 720w, img/system.webp 2160w" sizes="(max-width: 639px) 90vw, 860px" width="2160" height="1520" loading="lazy" alt="Lista autostartu: Steam i Discord włączone, OneDrive i Spotify wyłączone"></figure></li>
+        </ol>
+      </div>
+      <div class="mo-pc__visuals frame"></div>
+    </div>
+  </section>
+
+  <section class="section statement" id="cofanie" data-moment="word-highlight" aria-label="Cofanie zmian">
+    <div class="wrap">
+      <p class="mo-wh__text">Zanim FPSMAX zmieni ustawienie Windows, zapisuje poprzednie. Gdy coś działa gorzej, wybierasz tę zmianę z listy i klikasz <strong>Przywróć</strong>.</p>
+      <div class="fill"><img src="img/historia.webp" width="2254" height="850" loading="lazy" alt="Lista zapisanych zmian w FPSMAX, przy każdej przycisk Przywróć"></div>
+    </div>
+  </section>
+
+  <section class="section" id="pytania" aria-labelledby="pytania-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="pytania-h">Pytania przed pobraniem</h2></div>
+      <div class="faq">
+        <div class="faq__item"><h3>Dlaczego Windows ostrzega przed plikiem?</h3><p>FPSMAX nie ma jeszcze podpisu cyfrowego, więc SmartScreen go nie zna. Kliknij „Więcej informacji”, potem „Uruchom mimo to”.</p></div>
+        <div class="faq__item"><h3>Czy potrzebuję konta administratora?</h3><p>Do podglądu i czyszczenia nie. Zmiany DNS, usług i część ustawień Windows go wymagają.</p></div>
+        <div class="faq__item"><h3>Czego nie da się cofnąć?</h3><p>Plików usuniętych podczas czyszczenia i odinstalowanych programów. FPSMAX pyta, zanim coś usunie.</p></div>
+        <div class="faq__item"><h3>Czy celownika można używać w każdej grze?</h3><p>Sprawdź regulamin gry. Część turniejów i trybów rankingowych zabrania nakładek.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing cobalt" id="pobierz" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split dl">
+        <div><h2 id="close-h">Pobierz FPSMAX na Windows</h2><p class="t-lead">Wersja 1.1.0 dla Windows 10 i 11 (64-bit), 74 MB.</p></div>
+        <a class="btn btn--primary btn--xl" href="https://github.com/Prochuj/FPSMAX/releases/latest/download/FPSMAX-Setup.exe" download>Pobierz FPSMAX<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true"><svg id="word" viewBox="0 0 131 22"><path fill="currentColor" fill-rule="evenodd" d="M0 0H16V4.6H4.8V8.4H14.2V13H4.8V22H0Z"/><path fill="currentColor" fill-rule="evenodd" d="M20 0H30A7.6 7.6 0 0 1 30 15.2H24.8V22H20ZM24.8 4.5V10.7H29.8A3.1 3.1 0 0 0 29.8 4.5Z"/><path fill="currentColor" fill-rule="evenodd" d="M57 0V4.6H47.3A2 2 0 0 0 47.3 8.6H51.3A6.7 6.7 0 0 1 51.3 22H41V17.4H51A2.1 2.1 0 0 0 51 13.2H47.2A6.6 6.6 0 0 1 47.2 0Z"/><path fill="currentColor" fill-rule="evenodd" d="M62 22V0H67.2L73.5 10.5L79.8 0H85V22H80.3V8.2L75.2 16.6H71.8L66.7 8.2V22Z"/><path fill="currentColor" fill-rule="evenodd" d="M88.4 22L96.4 0H102L110 22H104.9L103.3 17.4H95.1L93.5 22ZM96.6 13.1H101.8L99.2 5.5Z"/><path fill="currentColor" fill-rule="evenodd" d="M111.2 0H116.8L120.9 6.9L125 0H130.4L123.7 10.8L130.7 22H125.1L120.8 14.8L116.5 22H111L117.9 10.9Z"/></svg></p>
+    </div>
+    <div class="closing__links"><div class="footer__legal dl"><span>&copy; 2026 FPSMAX</span><code>SHA-256: f6184b11bd1691e1dedb667911f09cf051549a4f2f30937a813d3d8c665bba1c</code></div></div>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </div>
+</footer>
+
+<script src="app.js" defer></script>
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+</body>
+</html>

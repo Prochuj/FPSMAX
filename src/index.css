@@ -1,0 +1,293 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * FPSMAX brand: "Cobalt".
+ * Flat ink ground, frosted translucent panels, one accent. No glows, no gradient washes.
+ */
+:root {
+  --bg-surface: rgba(255, 255, 255, 0.035);
+  --bg-elevated: rgba(255, 255, 255, 0.06);
+  --bg-hover: rgba(255, 255, 255, 0.08);
+  /* Inset wells inside panels */
+  --bg-canvas: rgba(0, 0, 0, 0.25);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --glass-blur: 16px;
+}
+
+:root,
+[data-theme='emerald-obsidian'],
+[data-theme='emerald'] {
+  --bg-base: #0a0c12;
+  --accent: #5b8cff;
+  --accent-soft: #8db0ff;
+  --accent-dim: #3f6fe8;
+  /* Dark text on Cobalt: white on #5b8cff is only ~3:1 */
+  --accent-fg: #0a0c12;
+  --accent-rgb: 91, 140, 255;
+  --text-primary: #eceff5;
+  --text-secondary: #9aa2b4;
+  --text-muted: #848ca0;
+}
+
+[data-theme='onyx'] {
+  --bg-base: #060607;
+  --accent: #e4e4e7;
+  --accent-soft: #fafafa;
+  --accent-dim: #a1a1aa;
+  --accent-fg: #09090b;
+  --accent-rgb: 228, 228, 231;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8a8a93;
+}
+
+[data-theme='aurora'] {
+  --bg-base: #0b0c0e;
+  --accent: #c8f135;
+  --accent-soft: #d6f76a;
+  --accent-dim: #a6cc1f;
+  --accent-fg: #0b0c0e;
+  --accent-rgb: 200, 241, 53;
+  --text-primary: #edeef0;
+  --text-secondary: #9ea3ad;
+  --text-muted: #858b95;
+}
+
+[data-theme='ember'] {
+  --bg-base: #0d0b0a;
+  --accent: #ff7a45;
+  --accent-soft: #ff9a70;
+  --accent-dim: #e8622c;
+  --accent-fg: #1a0a03;
+  --accent-rgb: 255, 122, 69;
+  --text-primary: #f5f3f2;
+  --text-secondary: #aaa29d;
+  --text-muted: #8f8782;
+}
+
+[data-theme='glacier'] {
+  --bg-base: #0b0b10;
+  --accent: #a38bff;
+  --accent-soft: #bcabff;
+  --accent-dim: #8a6ef5;
+  --accent-fg: #0d0820;
+  --accent-rgb: 163, 139, 255;
+  --text-primary: #f1f0f7;
+  --text-secondary: #a3a1b5;
+  --text-muted: #8a889e;
+}
+
+/* "Glass Mode" setting: translucent panes with backdrop blur */
+html.glass-mode {
+  --bg-surface: rgba(255, 255, 255, 0.05);
+  --bg-elevated: rgba(255, 255, 255, 0.08);
+  --glass-blur: 20px;
+}
+
+/* In the components layer so Tailwind utilities passed via className still win */
+@layer components {
+  .glass {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+
+  html.glass-mode .glass {
+    backdrop-filter: blur(var(--glass-blur)) saturate(130%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(130%);
+  }
+
+  .glass-strong {
+    background: rgba(19, 22, 30, 0.96);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.7);
+  }
+
+  html.glass-mode .glass-strong {
+    background: rgba(19, 22, 30, 0.88);
+    backdrop-filter: blur(18px) saturate(130%);
+    -webkit-backdrop-filter: blur(18px) saturate(130%);
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    font-family: Geist, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  html.overlay-mode,
+  html.overlay-mode body,
+  html.overlay-mode #root {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+  }
+
+  ::selection {
+    background-color: rgba(var(--accent-rgb), 0.25);
+    color: var(--text-primary);
+  }
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.font-mono-nums {
+  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+
+
+/* Custom slim dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* GPU-only micro-animations */
+@keyframes fpsmaxFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fpsmaxModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes fpsmaxToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-view-enter {
+  animation: fpsmaxFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal-enter {
+  animation: fpsmaxModalIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast-enter {
+  animation: fpsmaxToastIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Page loader: the three bars of the brand mark. Delayed so fast loads show nothing. */
+.frames-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  width: 44px;
+  min-height: 240px;
+  margin: 0 auto;
+  transform: skewX(-15.6deg);
+  animation: framesLoaderIn 200ms 150ms both;
+}
+
+.frames-loader i {
+  width: 44px;
+  height: 10px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: framesLoaderBar 900ms cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+}
+
+.frames-loader i:nth-child(2) {
+  width: 32px;
+  animation-delay: 120ms;
+}
+
+.frames-loader i:nth-child(3) {
+  width: 16px;
+  animation-delay: 240ms;
+}
+
+@keyframes framesLoaderIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes framesLoaderBar {
+  from {
+    transform: scaleX(0.3);
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frames-loader i {
+    animation: none !important;
+  }
+
+  .animate-view-enter,
+  .animate-modal-enter,
+  .animate-toast-enter {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-electron/
+release/
+engine/target/
+.firebase/
+website/.taste-skill/
+website/download/
+*.log

@@ -1,0 +1,39 @@
+appId: pl.fpsmax.optimizer
+productName: FPSMAX
+asar: true
+compression: maximum
+npmRebuild: false
+removePackageScripts: true
+removePackageKeywords: true
+electronLanguages:
+  - pl
+  - en-US
+afterPack: ./scripts/afterPack.cjs
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - assets/icon.png
+  - package.json
+  - "!node_modules/**/*"
+  - "!**/*.map"
+  - "!**/*.d.ts"
+win:
+  target:
+    - nsis
+  icon: assets/icon.ico
+  requestedExecutionLevel: asInvoker
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+  # Version-less name, so releases/latest/download/FPSMAX-Setup.exe never changes
+  artifactName: FPSMAX-Setup.exe
+  installerLanguages: pl_PL
+  language: "1045"
+publish:
+  provider: github
+  owner: Prochuj
+  repo: FPSMAX

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FPSMAX — Optymalizator Windows</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- media swap: a slow or missing network must not delay the first paint -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('fpsmax-theme');
+        if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-[#0A0C12] text-zinc-100 antialiased overflow-hidden">
+    <div id="root"></div>
+    <script>
+      // Read by electron/main.ts, which shows the window once the startup splash (public/splash.html) is done.
+      addEventListener('fpsmax:ready', () => { document.documentElement.dataset.ready = '1'; }, { once: true });
+      // The app's parts slide into place as the splash fades. Web Animations, so the reduced-motion CSS reset
+      // does not cancel it: the user switches the startup animation in Settings.
+      window.enterApp = () => {
+        const shell = document.getElementById('root')?.firstElementChild;
+        const [bar, body] = shell ? shell.children : [];
+        const go = (el, from, delay) =>
+          el?.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], {
+            duration: 900, delay, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards',
+          });
+        go(bar, 'translateY(-40px)', 0);
+        go(body?.children[0], 'translateX(-70px)', 60);
+        go(body?.children[1], 'translateY(50px) scale(0.95)', 120);
+      };
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
