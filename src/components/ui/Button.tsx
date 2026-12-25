@@ -16,7 +16,7 @@ export interface ButtonProps {
 
 const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'slab font-semibold border border-transparent focus-visible:ring-0',
+    'cta font-semibold border border-transparent focus-visible:ring-0',
   secondary:
     'bg-white/[0.08] text-[var(--text-primary)] border border-white/10 hover:bg-white/[0.14]',
   ghost:

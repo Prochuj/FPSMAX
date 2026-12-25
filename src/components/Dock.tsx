@@ -157,7 +157,7 @@ export const Dock = memo(function Dock({
           disabled={busy !== null}
           onClick={active ? onRevertBoost : onBoost}
           className={cn(
-            'slab mx-5 flex h-14 w-20 items-center justify-center transition-transform duration-150 ease-out active:scale-[0.96] disabled:pointer-events-none'
+            'cta mx-4 flex h-14 w-20 rounded-2xl items-center justify-center transition-transform duration-150 ease-out active:scale-[0.96] disabled:pointer-events-none'
           )}
         >
           {boosting || busy === 'revert' ? (

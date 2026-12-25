@@ -61,7 +61,7 @@ export const Titlebar = memo(function Titlebar({
             type="button"
             onClick={() => void window.fpsmax.installUpdate()}
             title={`Zamknij, zainstaluj wersję ${update.version} i uruchom ponownie`}
-            className="app-no-drag slab mr-2 inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-semibold"
+            className="app-no-drag cta mr-2 rounded-lg inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-semibold"
           >
             <Download className="h-4 w-4" />
             <span>Zaktualizuj do {update.version}</span>

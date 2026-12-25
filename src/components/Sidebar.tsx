@@ -143,11 +143,9 @@ export const Sidebar = memo(function Sidebar({
         {highlight && (
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 top-0 -z-10 overflow-hidden rounded-lg border border-[rgba(var(--accent-rgb),0.4)] bg-gradient-to-r from-[rgba(var(--accent-rgb),0.42)] to-[rgba(var(--accent-rgb),0.08)] transition-transform duration-[260ms] ease-[var(--ease-in-out)]"
+            className="absolute inset-x-0 top-0 glass-active -z-10 rounded-lg transition-transform duration-[260ms] ease-[var(--ease-in-out)]"
             style={{ height: highlight.height, transform: `translateY(${highlight.top}px)` }}
-          >
-            <span className="absolute -left-1 inset-y-0 w-2.5 -skew-x-[15.6deg] bg-[var(--accent)]" />
-          </div>
+          />
         )}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {NAV_GROUPS.map((group, idx) => (

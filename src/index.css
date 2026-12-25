@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 /*
- * Look: smoked glass over a soft colour field, cut by the brand mark's lean (--lean):
- * main actions, active tabs and meters are slanted slabs. Nothing loops while the app is idle.
+ * Look: smoked glass over a soft colour field, crossed by two soft beams at the logo's angle.
+ * Controls stay rounded; the edge comes from colour and glow. Nothing loops while the app is idle.
  * Each theme sets its ground, three ambient colours (--amb-*) and one accent.
  */
 :root {
@@ -18,7 +18,6 @@
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.18);
   --glass-blur: 16px;
-  --lean: -15.6deg;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --dock-space: 112px;
@@ -129,8 +128,8 @@ html.glass-mode {
   .ambient {
     isolation: isolate;
     background:
-      linear-gradient(105.6deg, transparent 57%, rgba(var(--accent-rgb), 0.13) 57.1%, transparent 66%),
-      linear-gradient(105.6deg, transparent 69%, rgba(var(--accent-rgb), 0.09) 69.1%, transparent 74%),
+      linear-gradient(105.6deg, transparent 52%, rgba(var(--accent-rgb), 0.12) 59%, transparent 68%),
+      linear-gradient(105.6deg, transparent 68%, rgba(var(--accent-rgb), 0.08) 72%, transparent 77%),
       radial-gradient(60% 75% at 30% 0%, var(--amb-a), transparent 72%),
       radial-gradient(55% 80% at 92% 18%, var(--amb-b), transparent 74%),
       radial-gradient(70% 60% at 62% 108%, var(--amb-a), transparent 70%),
@@ -146,7 +145,7 @@ html.glass-mode {
     z-index: -1;
     pointer-events: none;
     background:
-      linear-gradient(105.6deg, transparent 57%, rgba(var(--accent-rgb), 0.14) 57.1%, transparent 68%),
+      linear-gradient(105.6deg, transparent 50%, rgba(var(--accent-rgb), 0.16) 59%, transparent 70%),
       radial-gradient(75% 55% at 50% 108%, rgba(var(--accent-rgb), 0.5), transparent 75%);
     opacity: 0;
     transition: opacity 700ms var(--ease-out);
@@ -201,25 +200,19 @@ html.glass-mode {
       0 0 44px -10px rgba(var(--accent-rgb), 0.75);
   }
 
-  .lit {
-    background: linear-gradient(to bottom, var(--accent-soft), var(--accent));
-    color: var(--accent-fg);
-  }
-
-  /* Main action: a lit slab leaning like the logo. The label stays upright. */
-  .slab {
+  /* Main action: lit accent glass with a glow */
+  .cta {
     position: relative;
     isolation: isolate;
     color: var(--accent-fg);
   }
 
-  .slab::before {
+  .cta::before {
     content: '';
     position: absolute;
     inset: 0;
     z-index: -1;
-    border-radius: 5px;
-    transform: skewX(var(--lean));
+    border-radius: inherit;
     background:
       linear-gradient(90deg, transparent 40%, rgba(255, 255, 255, 0.65) 50%, transparent 60%) 130% 0 / 300% 100% no-repeat,
       linear-gradient(to bottom, var(--accent-soft), var(--accent));
@@ -232,7 +225,7 @@ html.glass-mode {
   }
 
   /* One glint on hover; it resets unseen on leave */
-  .slab:hover::before {
+  .cta:hover::before {
     background-position: -30% 0, 0 0;
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.55),
@@ -242,19 +235,22 @@ html.glass-mode {
       background-position 600ms var(--ease-out);
   }
 
-  .slab:focus-visible {
+  .cta:focus-visible {
     outline: none;
   }
 
-  .slab:focus-visible::before {
+  .cta:focus-visible::before {
     outline: 2px solid var(--text-primary);
     outline-offset: 3px;
   }
 
-  /* Rev-counter style level: leaning segments */
-  .meter {
-    transform: skewX(var(--lean));
-    mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+  /* The one highlight that slides between menu items and tabs */
+  .glass-active {
+    border: 1px solid rgba(var(--accent-rgb), 0.45);
+    background: linear-gradient(to bottom, rgba(var(--accent-rgb), 0.46), rgba(var(--accent-rgb), 0.22));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      0 4px 18px -6px rgba(var(--accent-rgb), 0.7);
   }
 }
 
@@ -343,10 +339,10 @@ html.glass-mode {
 /* Light running through the dock while a boost is being applied */
 @keyframes dockSweep {
   from {
-    transform: translateX(-100%) skewX(var(--lean));
+    transform: translateX(-100%);
   }
   to {
-    transform: translateX(400%) skewX(var(--lean));
+    transform: translateX(400%);
   }
 }
 

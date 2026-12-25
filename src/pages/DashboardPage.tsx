@@ -756,9 +756,9 @@ export function DashboardPage({
                           disabled={switchingProfile !== null}
                           onClick={() => handleApplyProfile(prof.id)}
                           className={cn(
-                            'rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-150',
+                            'rounded-lg border border-transparent px-4 py-2 text-sm font-medium transition-colors duration-150',
                             isActive
-                              ? 'bg-white/[0.16] text-[var(--text-primary)]'
+                              ? 'glass-active text-[var(--text-primary)]'
                               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           )}
                         >
