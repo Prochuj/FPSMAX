@@ -21,7 +21,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "clsx": "^2.1.1",
-    "electron": "^33.2.0",
+    "electron": "^45.8.2",
     "electron-builder": "^25.1.8",
     "electron-updater": "^6.8.11",
     "esbuild": "^0.24.0",
