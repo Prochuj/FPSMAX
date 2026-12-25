@@ -11,7 +11,6 @@ import {
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import type {
   ActionResult,
   AppSettings,
@@ -33,6 +32,7 @@ import type {
 // backend-system services
 import { THEMES } from '../src/shared/tweaks-catalog';
 import { getAdminStatus, getLaunchPath, relaunchAsAdmin } from './services/admin';
+import { hasAutostart, launchAsUser, setAutostart } from './services/user-shell';
 import {
   disposeTelemetry,
   getGpuStats,
@@ -779,16 +779,7 @@ async function launchShortcutGroupById(id: string): Promise<ActionResult> {
   for (const item of group.items) {
     if (!item.path) continue;
     try {
-      if (item.args && item.args.trim().length > 0) {
-        const child = spawn(item.path, item.args.split(/\s+/), {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        });
-        child.unref();
-      } else {
-        await shell.openPath(item.path);
-      }
+      await launchAsUser(item.path, item.args?.trim() ?? '', path.dirname(item.path));
       launched += 1;
     } catch {
       // Continue launching remaining items
@@ -803,12 +794,10 @@ async function launchShortcutGroupById(id: string): Promise<ActionResult> {
   };
 }
 
-function applyLoginItem(): void {
-  app.setLoginItemSettings({
-    openAtLogin: appSettings.startWithWindows,
-    path: getLaunchPath(),
-    args: appSettings.minimizeToTray ? ['--hidden'] : [],
-  });
+async function applyAutostart(enabled: boolean): Promise<void> {
+  await setAutostart(enabled, getLaunchPath(), appSettings.minimizeToTray ? '--hidden' : '');
+  // Entry left by versions before 2.0.1
+  app.setLoginItemSettings({ openAtLogin: false, path: getLaunchPath() });
 }
 
 function registerIpcHandlers(): void {
@@ -849,13 +838,11 @@ function registerIpcHandlers(): void {
 
   // App Settings & Themes
   ipcMain.handle('settings:get', () => appSettings);
-  ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
+  ipcMain.handle('settings:update', async (_e, patch: Partial<AppSettings>) => {
+    if (patch.startWithWindows !== undefined && app.isPackaged) await applyAutostart(patch.startWithWindows);
     const prevHotkey = appSettings.overlayHotkey;
     appSettings = { ...appSettings, ...patch };
     applyWindowMaterial(mainWindow, appSettings.glassMode);
-    if (patch.startWithWindows !== undefined && app.isPackaged) {
-      applyLoginItem();
-    }
     if (patch.overlayHotkey && patch.overlayHotkey !== prevHotkey) {
       registerOverlayShortcut();
     }
@@ -1193,13 +1180,11 @@ if (!hasSingleInstanceLock) {
     }, appSettings.measureFps);
     initUpdater(() => mainWindow);
 
-    // Repairs an autostart entry left pointing at a deleted temp folder or a moved exe
-    if (
-      app.isPackaged &&
-      appSettings.startWithWindows &&
-      app.getLoginItemSettings({ path: getLaunchPath() }).launchItems.length === 0
-    ) {
-      applyLoginItem();
+    // Also moves the autostart entry of older versions to the scheduled task
+    if (app.isPackaged && appSettings.startWithWindows) {
+      void hasAutostart()
+        .then((ok) => (ok ? undefined : applyAutostart(true)))
+        .catch(() => undefined);
     }
 
     if (appSettings.autoStartBoost) {

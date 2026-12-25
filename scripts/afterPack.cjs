@@ -70,8 +70,19 @@ async function afterPack(context) {
   info.setFileVersion(major, minor, patch, 0, lang.lang);
   info.setProductVersion(major, minor, patch, 0, lang.lang);
   info.outputToResourceEntries(res.entries);
+
+  const manifest = res.entries.find((e) => e.type === 24);
+  const xml = Buffer.from(manifest.bin).toString('utf8');
+  if (!xml.includes('level="asInvoker"')) throw new Error('Unexpected Electron manifest');
+  manifest.bin = Buffer.from(xml.replace('level="asInvoker"', 'level="requireAdministrator"'));
+
   res.outputResource(exe);
-  fs.writeFileSync(exePath, Buffer.from(exe.generate()));
+  const bytes = Buffer.from(exe.generate());
+  // Fuses: without this, a user-level environment variable could turn the elevated exe into plain Node
+  const wire = bytes.indexOf('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX') + 34; // sentinel, version byte, length byte
+  if (wire < 34 || bytes[wire - 2] !== 1) throw new Error('Unexpected Electron fuse layout');
+  for (const fuse of [0, 2, 3]) bytes[wire + fuse] = 0x30; // RunAsNode, NODE_OPTIONS, --inspect
+  fs.writeFileSync(exePath, bytes);
 
   const savedMb = (removedBytes / (1024 * 1024)).toFixed(2);
   console.log(

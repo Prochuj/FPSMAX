@@ -1,5 +1,5 @@
 import { app, shell } from 'electron';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -16,6 +16,7 @@ import type {
   ProcessPriorityLevel,
 } from '../../src/shared/types';
 import { isRunningAsAdmin } from './admin';
+import { joinArgs, launchAsUser } from './user-shell';
 import { addActionLog, recordBackup } from './backup-manager';
 
 const execFileAsync = promisify(execFile);
@@ -1219,19 +1220,14 @@ export async function launchGame(gameId: string): Promise<ActionResult> {
         const steamPath = await resolveSteamPath();
         const steamExe = steamPath ? path.join(steamPath, 'steam.exe') : null;
         if (steamExe && fs.existsSync(steamExe)) {
-          const child = spawn(steamExe, ['-applaunch', game.appId, ...args], {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: false,
-          });
-          child.unref();
+          await launchAsUser(steamExe, joinArgs(['-applaunch', game.appId, ...args]));
           return {
             success: true,
             message: `Uruchomiono „${game.name}” przez Steam z parametrami startowymi.`,
           };
         }
       }
-      await shell.openExternal(`steam://rungameid/${game.appId}`);
+      await launchAsUser(`steam://rungameid/${game.appId}`);
       return {
         success: true,
         message: `Uruchomiono „${game.name}” przez klienta Steam.`,
@@ -1241,7 +1237,7 @@ export async function launchGame(gameId: string): Promise<ActionResult> {
     // 2. Epic Games launch
     if (game.launcher === 'epic' && game.appId) {
       try {
-        await shell.openExternal(
+        await launchAsUser(
           `com.epicgames.launcher://apps/${encodeURIComponent(game.appId)}?action=launch&silent=true`
         );
         return {
@@ -1256,13 +1252,7 @@ export async function launchGame(gameId: string): Promise<ActionResult> {
     // 3. Direct executable launch
     if (game.exePath && fs.existsSync(game.exePath)) {
       const args = splitLaunchArgs(game.appliedLaunchOptions);
-      const child = spawn(game.exePath, args, {
-        cwd: path.dirname(game.exePath),
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: false,
-      });
-      child.unref();
+      await launchAsUser(game.exePath, joinArgs(args), path.dirname(game.exePath));
       return {
         success: true,
         message: `Uruchomiono „${game.name}” (${game.exeName ?? path.basename(game.exePath)}).`,

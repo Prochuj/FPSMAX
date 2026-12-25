@@ -28,11 +28,13 @@ win:
   target:
     - nsis
   icon: assets/icon.ico
-  requestedExecutionLevel: asInvoker
+  # The admin manifest is written by afterPack, because signAndEditExecutable is off
   signAndEditExecutable: false
 nsis:
   oneClick: true
-  perMachine: false
+  # Program Files: an always-elevated exe must not sit where any program can replace it
+  perMachine: true
+  include: build/installer.nsh
   deleteAppDataOnUninstall: false
   # Version-less name, so releases/latest/download/FPSMAX-Setup.exe never changes
   artifactName: FPSMAX-Setup.exe

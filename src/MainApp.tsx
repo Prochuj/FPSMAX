@@ -575,7 +575,7 @@ export function MainApp() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
       <Titlebar
-        isAdmin={isAdmin}
+        isAdmin={isAdmin || !adminStatus}
         isMaximized={isMaximized}
         overlayVisible={overlayConfig.visible}
         overlayHotkey={overlayHotkey}
