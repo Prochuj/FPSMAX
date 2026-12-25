@@ -2,8 +2,9 @@ import type { OverlayConfig } from '../shared/types';
 
 export const DEFAULT_OVERLAY_CONFIG: OverlayConfig = {
   visible: true,
-  interactive: false,
   showHud: true,
+  showFps: true,
+  showGraph: true,
   showCpu: true,
   showGpu: true,
   showRam: true,

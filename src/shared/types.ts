@@ -39,6 +39,7 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   language: 'pl' | 'en';
   overlayHotkey: string;
+  measureFps: boolean;
 }
 
 export type CrosshairStyle = 'cross' | 'dot' | 'circle' | 't-shape' | 'chevron';
@@ -57,8 +58,9 @@ export interface CrosshairConfig {
 
 export interface OverlayConfig {
   visible: boolean;
-  interactive: boolean;
   showHud: boolean;
+  showFps: boolean;
+  showGraph: boolean;
   showCpu: boolean;
   showGpu: boolean;
   showRam: boolean;
@@ -117,13 +119,13 @@ export interface GpuLiveStats {
   vramTotalMb: number;
   vramUsedMb: number | null;
   temperatureC: number | null;
+  hotspotC: number | null;
   utilizationPercent: number | null;
   coreClockMhz: number | null;
   memClockMhz: number | null;
   powerWatts: number | null;
   powerLimitWatts: number | null;
   fanPercent: number | null;
-  nvidiaSmiAvailable: boolean;
 }
 
 export interface DisplayInfo {
@@ -324,6 +326,7 @@ export interface GameOptimizeOptions {
 }
 
 export interface AutoBoostConfig {
+  version?: number;
   enabled: boolean;
   delaySeconds: number;
   gamePriority: ProcessPriorityLevel;
@@ -345,6 +348,83 @@ export interface AutoBoostStatus {
   timerResolutionMs: number | null;
   lastEvent: string | null;
   config: AutoBoostConfig;
+}
+
+// --- FPS measurement ---
+
+export interface FpsSummary {
+  frames: number;
+  seconds: number;
+  avgFps: number;
+  low1Fps: number;
+  low01Fps: number;
+  p99Ms: number;
+  stutters: number;
+  gpuBusyPercent: number;
+}
+
+export interface FpsLive {
+  pid: number;
+  fps: number;
+  frameMs: number;
+  low1Fps: number | null;
+  gpuBusyPercent: number;
+  presentMode: string;
+  graph: number[];
+}
+
+/** 'denied': Windows only lets administrators and "Performance Log Users" trace frames. */
+export type FpsState = 'idle' | 'measuring' | 'denied' | 'error';
+
+export interface FpsStatus {
+  state: FpsState;
+  game: string | null;
+  pid: number | null;
+  message: string | null;
+  live: FpsLive | null;
+  /** Benchmark run in progress. */
+  capture: { testId: string; side: FpsTestSide; endsAt: number } | null;
+}
+
+export interface FpsSession {
+  id: string;
+  game: string;
+  startedAt: string;
+  summary: FpsSummary;
+}
+
+export type FpsTestSide = 'before' | 'after';
+
+export interface FpsTest {
+  id: string;
+  game: string;
+  change: string;
+  tweakId: string | null;
+  seconds: number;
+  createdAt: string;
+  before: FpsSummary[];
+  after: FpsSummary[];
+}
+
+export interface MetricComparison {
+  before: number;
+  after: number;
+  percent: number;
+  marginPercent: number;
+  result: 'better' | 'worse' | 'same';
+}
+
+export interface FpsVerdict {
+  avg: MetricComparison;
+  low1: MetricComparison;
+  result: 'better' | 'worse' | 'same' | 'mixed';
+}
+
+export interface MeasurableWindow {
+  name: string;
+  pid: number;
+  title: string;
+  foreground: boolean;
 }
 
 // --- Disk, Storage, Duplicates, SMART & Uninstaller ---
@@ -885,6 +965,21 @@ export interface FpsmaxApi {
   // App Settings & Themes
   getAppSettings: () => Promise<AppSettings>;
   updateAppSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+
+  // FPS measurement
+  getFpsStatus: () => Promise<FpsStatus>;
+  onFpsStatusChange: (cb: (status: FpsStatus) => void) => () => void;
+  getMeasurableWindows: () => Promise<MeasurableWindow[]>;
+  startFps: (pid: number, name: string) => Promise<ActionResult>;
+  stopFps: () => Promise<void>;
+  getFpsSessions: () => Promise<FpsSession[]>;
+  clearFpsSessions: () => Promise<void>;
+  getFpsTests: () => Promise<FpsTest[]>;
+  onFpsTestsChange: (cb: (tests: FpsTest[]) => void) => () => void;
+  createFpsTest: (test: Pick<FpsTest, 'game' | 'change' | 'tweakId' | 'seconds'>) => Promise<FpsTest>;
+  deleteFpsTest: (id: string) => Promise<void>;
+  /** Arms the in-game hotkey for this test; null disarms it. */
+  armFpsTest: (arm: { id: string; side: FpsTestSide } | null) => Promise<ActionResult>;
 
   // Overlay (Alt+I)
   getOverlayConfig: () => Promise<OverlayConfig>;

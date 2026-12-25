@@ -5,7 +5,6 @@ import {
   ipcMain,
   Menu,
   nativeImage,
-  screen,
   session,
   shell,
   Tray,
@@ -19,6 +18,8 @@ import type {
   AutoBoostConfig,
   CpuAffinityProfile,
   DnsPresetId,
+  FpsTest,
+  FpsTestSide,
   GameOptimizeOptions,
   GpuLiveStats,
   LegacyPanelId,
@@ -71,8 +72,8 @@ import {
   restoreGameConfig,
   scanInstalledGames,
 } from './services/games-library';
-import * as gameBoosterService from './services/game-booster';
 import {
+  disposeGameBooster,
   emergencyRevertAutoBoost,
   getAutoBoostStatus,
   initGameBooster,
@@ -80,6 +81,23 @@ import {
   testAutoBoost,
   updateAutoBoostConfig,
 } from './services/game-booster';
+import {
+  armFpsTest,
+  captureArmedRun,
+  clearFpsSessions,
+  createFpsTest,
+  deleteFpsTest,
+  disposeFpsMonitor,
+  getFpsSessions,
+  getFpsStatus,
+  getFpsTests,
+  getMeasurableWindows,
+  initFpsMonitor,
+  setAutoMeasure,
+  startFps,
+  stopFps,
+} from './services/fps-monitor';
+import { syncOverlay } from './services/overlay';
 import { checkForUpdates, getUpdateState, initUpdater, installUpdate } from './services/updater';
 import { getBiosHardwareInfo, restartToUefi } from './services/bios-hardware';
 import {
@@ -195,16 +213,16 @@ app.commandLine.appendSwitch('gpu-program-cache-size-kb', '2048');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 
 let mainWindow: BrowserWindow | null = null;
-let overlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let fpsTestArmed = false;
+const FPS_TEST_HOTKEY = 'Ctrl+F10';
 let ipcHandlersRegistered = false;
 let isMainWindowVisible = false;
 let lastSentMainVisibility: boolean | null = null;
 let idleTrimTimer: NodeJS.Timeout | null = null;
 let lastTelemetrySnapshot: SystemTelemetry | null = null;
 let lastGpuStatsSnapshot: GpuLiveStats[] | null = null;
-let overlayDisplayListenerAttached = false;
 let trayMenuBuilding = false;
 
 let cachedUserDataDir: string | null = null;
@@ -223,12 +241,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   language: 'pl',
   overlayHotkey: 'Alt+I',
+  measureFps: true,
 };
 
 const DEFAULT_OVERLAY: OverlayConfig = {
   visible: false,
-  interactive: false,
   showHud: true,
+  showFps: true,
+  showGraph: true,
   showCpu: true,
   showGpu: true,
   showRam: true,
@@ -391,9 +411,7 @@ function isAnyUiVisible(): boolean {
     mainWindow !== null &&
     !mainWindow.isDestroyed() &&
     (startupAwaitingFirstShow || (mainWindow.isVisible() && !mainWindow.isMinimized()));
-  const overlayActive =
-    overlayConfig.visible && overlayWindow !== null && !overlayWindow.isDestroyed();
-  return mainVisible || overlayActive;
+  return mainVisible || overlayConfig.visible;
 }
 
 function cancelIdleMemoryTrim(): void {
@@ -471,35 +489,6 @@ function broadcastOverlayConfig(): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('overlay:config-changed', overlayConfig);
   }
-  if (overlayWindow && !overlayWindow.isDestroyed()) {
-    overlayWindow.webContents.send('overlay:config-changed', overlayConfig);
-  }
-}
-
-function syncOverlayBounds(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed()) return;
-  const { x, y, width, height } = screen.getPrimaryDisplay().bounds;
-  overlayWindow.setBounds({ x, y, width, height });
-}
-
-function detachOverlayDisplayListener(): void {
-  if (!overlayDisplayListenerAttached) return;
-  overlayDisplayListenerAttached = false;
-  try {
-    screen.removeListener('display-metrics-changed', syncOverlayBounds);
-  } catch {
-    // Ignore during shutdown
-  }
-}
-
-function destroyOverlayWindow(): void {
-  detachOverlayDisplayListener();
-  if (!overlayWindow) return;
-  const win = overlayWindow;
-  overlayWindow = null;
-  if (!win.isDestroyed()) {
-    win.destroy();
-  }
 }
 
 function getSharedWebPreferences(preloadPath: string): Electron.WebPreferences {
@@ -515,89 +504,25 @@ function getSharedWebPreferences(preloadPath: string): Electron.WebPreferences {
   };
 }
 
-function createOverlayWindow(): BrowserWindow {
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { x, y, width, height } = primaryDisplay.bounds;
-
-  const win = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    transparent: true,
-    frame: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    fullscreenable: false,
-    focusable: false,
-    hasShadow: false,
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: getSharedWebPreferences(path.join(__dirname, 'preload.cjs')),
-  });
-
-  win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.setIgnoreMouseEvents(!overlayConfig.interactive, { forward: true });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-
-  if (!overlayDisplayListenerAttached) {
-    screen.on('display-metrics-changed', syncOverlayBounds);
-    overlayDisplayListenerAttached = true;
-  }
-
-  win.on('closed', () => {
-    detachOverlayDisplayListener();
-    if (overlayWindow === win) {
-      overlayWindow = null;
-    }
-    if (!isQuitting && overlayConfig.visible) {
-      overlayConfig = { ...overlayConfig, visible: false };
-      saveOverlayConfig();
-      broadcastOverlayConfig();
-    }
-    syncTelemetryPauseState();
-  });
-
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devServerUrl) {
-    const sep = devServerUrl.includes('?') ? '&' : '?';
-    void win.loadURL(`${devServerUrl}${sep}mode=overlay`);
-  } else {
-    void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      query: { mode: 'overlay' },
-    });
-  }
-
-  return win;
+function refreshOverlay(): void {
+  syncOverlay(overlayConfig, THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF');
 }
 
 function setOverlayVisible(visible: boolean): OverlayConfig {
   overlayConfig = { ...overlayConfig, visible };
-  if (visible) {
-    if (!overlayWindow || overlayWindow.isDestroyed()) {
-      overlayWindow = createOverlayWindow();
-      const targetWin = overlayWindow;
-      targetWin.once('ready-to-show', () => {
-        if (overlayConfig.visible && overlayWindow === targetWin && !targetWin.isDestroyed()) {
-          targetWin.showInactive();
-          broadcastOverlayConfig();
-        }
-      });
-    } else {
-      overlayWindow.setIgnoreMouseEvents(!overlayConfig.interactive, { forward: true });
-      overlayWindow.showInactive();
-    }
-  } else {
-    // Fully destroy the overlay BrowserWindow when turned off to release its renderer process & GPU surface (~100+ MB RAM).
-    destroyOverlayWindow();
-  }
+  refreshOverlay();
   syncTelemetryPauseState();
   saveOverlayConfig();
   broadcastOverlayConfig();
   return overlayConfig;
+}
+
+/** The user is inside a fullscreen game, so start and end are signalled with a system sound. */
+async function runFpsTestCapture(): Promise<void> {
+  shell.beep();
+  const res = await captureArmedRun();
+  shell.beep();
+  if (!res.success) setTimeout(() => shell.beep(), 250);
 }
 
 function registerOverlayShortcut(): void {
@@ -607,6 +532,7 @@ function registerOverlayShortcut(): void {
     globalShortcut.register(hotkey, () => {
       setOverlayVisible(!overlayConfig.visible);
     });
+    if (fpsTestArmed) globalShortcut.register(FPS_TEST_HOTKEY, () => void runFpsTestCapture());
   } catch {
     // Fallback if shortcut cannot be registered
   }
@@ -734,7 +660,6 @@ function createMainWindow(): BrowserWindow {
       win.hide();
     } else {
       isQuitting = true;
-      destroyOverlayWindow();
     }
   });
 
@@ -909,7 +834,6 @@ function registerIpcHandlers(): void {
       mainWindow.hide();
     } else {
       isQuitting = true;
-      destroyOverlayWindow();
       mainWindow?.close();
     }
   });
@@ -935,8 +859,28 @@ function registerIpcHandlers(): void {
     if (patch.overlayHotkey && patch.overlayHotkey !== prevHotkey) {
       registerOverlayShortcut();
     }
+    if (patch.measureFps !== undefined) setAutoMeasure(appSettings.measureFps);
+    if (patch.theme !== undefined && overlayConfig.visible) refreshOverlay();
     saveSettings();
     return appSettings;
+  });
+
+  // FPS measurement
+  ipcMain.handle('fps:getStatus', () => getFpsStatus());
+  ipcMain.handle('fps:getWindows', () => getMeasurableWindows());
+  ipcMain.handle('fps:start', (_e, pid: number, name: string) => startFps(Math.trunc(Number(pid)), String(name)));
+  ipcMain.handle('fps:stop', () => stopFps());
+  ipcMain.handle('fps:getSessions', () => getFpsSessions());
+  ipcMain.handle('fps:clearSessions', () => clearFpsSessions());
+  ipcMain.handle('fps:getTests', () => getFpsTests());
+  ipcMain.handle('fps:createTest', (_e, test: FpsTest) => createFpsTest(test));
+  ipcMain.handle('fps:deleteTest', (_e, id: string) => deleteFpsTest(id));
+  ipcMain.handle('fps:armTest', (_e, arm: { id: string; side: FpsTestSide } | null): ActionResult => {
+    armFpsTest(arm);
+    fpsTestArmed = arm !== null;
+    registerOverlayShortcut();
+    const ok = !fpsTestArmed || globalShortcut.isRegistered(FPS_TEST_HOTKEY);
+    return { success: ok, message: ok ? '' : `Skrót ${FPS_TEST_HOTKEY} jest zajęty przez inny program.` };
   });
 
   // Overlay controls
@@ -950,12 +894,10 @@ function registerIpcHandlers(): void {
         ...(patch.crosshair ?? {}),
       },
     };
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.setIgnoreMouseEvents(!overlayConfig.interactive, { forward: true });
-    }
     if (patch.visible !== undefined) {
       return setOverlayVisible(patch.visible);
     }
+    refreshOverlay();
     saveOverlayConfig();
     broadcastOverlayConfig();
     return overlayConfig;
@@ -1214,10 +1156,15 @@ if (!hasSingleInstanceLock) {
     showMainWindow();
   });
 
-  app.on('before-quit', () => {
+  let sessionSaved = false;
+  app.on('before-quit', (event) => {
     isQuitting = true;
     cancelIdleMemoryTrim();
-    destroyOverlayWindow();
+    if (sessionSaved) return;
+    // Give a running FPS session a moment to be stored, then quit for real
+    event.preventDefault();
+    sessionSaved = true;
+    void Promise.race([disposeFpsMonitor(), new Promise((r) => setTimeout(r, 2500))]).finally(() => app.quit());
   });
 
   app.whenReady().then(() => {
@@ -1241,6 +1188,9 @@ if (!hasSingleInstanceLock) {
     createSystemTray();
     registerOverlayShortcut();
     void initGameBooster().catch(() => undefined);
+    initFpsMonitor((channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    }, appSettings.measureFps);
     initUpdater(() => mainWindow);
 
     // Repairs an autostart entry left pointing at a deleted temp folder or a moved exe
@@ -1266,14 +1216,8 @@ if (!hasSingleInstanceLock) {
   app.on('will-quit', () => {
     cancelIdleMemoryTrim();
     globalShortcut.unregisterAll();
-    destroyOverlayWindow();
     disposeTelemetry();
-    const disposeBooster = (
-      gameBoosterService as { disposeGameBooster?: () => void }
-    ).disposeGameBooster;
-    if (typeof disposeBooster === 'function') {
-      disposeBooster();
-    }
+    disposeGameBooster();
     flushPendingPersistenceSync();
     flushPendingStateWritesSync();
     if (tray && !tray.isDestroyed()) {

@@ -7,6 +7,7 @@ import { sandbox } from './stub-electron';
 import { calls, control, registry } from './stub-child-process';
 import * as backups from '../electron/services/backup-manager';
 import { cleanJunk } from '../electron/services/disk-cleaner';
+import { engine } from '../electron/services/engine';
 import { initGameBooster } from '../electron/services/game-booster';
 import { getQuickBoostState, invalidateTweaksCache, revertQuickBoost, runQuickBoost } from '../electron/services/gaming-tweaks';
 import { getStartupItems } from '../electron/services/startup-processes';
@@ -30,6 +31,15 @@ async function restore(entry: Omit<BackupEntry, 'id' | 'timestamp' | 'label' | '
   const all = await backups.getBackups();
   assert.equal(all.length, before, 'restoring must not record new backups');
   return { res, marked: Boolean(all.find((b) => b.id === id)?.restored) };
+}
+
+function fakeEngine(answer: (cmd: string) => unknown) {
+  const sent: Record<string, unknown>[] = [];
+  engine.call = async <T>(cmd: string, args = {}) => {
+    sent.push({ cmd, ...args });
+    return answer(cmd) as T;
+  };
+  return sent;
 }
 
 const ran = (pattern: RegExp) => calls.some((c) => pattern.test(c));
@@ -143,26 +153,25 @@ test('backup is on disk before the system is touched', async () => {
   assert.ok(fs.readFileSync(path.join(data, 'backups.json'), 'utf-8').includes(id));
 });
 
-test('processes frozen by a crash are resumed, reused PIDs are left alone', async () => {
+test('processes frozen by a crash are handed to the engine by name and PID', async () => {
   const file = path.join(data, 'suspended-pids.json');
-  fs.writeFileSync(file, JSON.stringify([{ pid: 111, name: 'chrome.exe' }, { pid: 222, name: 'chrome.exe' }]));
-  control.answer = (cmd) =>
-    cmd.startsWith('tasklist') ? '"chrome.exe","111","Console"\r\n"notepad.exe","222","Console"\r\n' : '1';
+  const frozen = [{ pid: 111, name: 'chrome.exe' }, { pid: 222, name: 'chrome.exe' }];
+  fs.writeFileSync(file, JSON.stringify(frozen));
+  const sent = fakeEngine(() => ({ resumed: [frozen[0]], failed: [] }));
   await initGameBooster();
-  const script = calls.find((c) => c.includes('NtResumeProcess'));
-  assert.match(script ?? '', /@\(111\)/);
+  assert.deepEqual(sent, [{ cmd: 'resume', targets: frozen }]);
   assert.equal(fs.existsSync(file), false);
 });
 
 test('record of frozen processes survives a failed resume', async () => {
   const file = path.join(data, 'suspended-pids.json');
-  fs.writeFileSync(file, JSON.stringify([{ pid: 111, name: 'chrome.exe' }]));
-  control.answer = (cmd) => {
-    if (cmd.startsWith('tasklist')) return '"chrome.exe","111","Console"\r\n';
-    throw new Error('timeout');
-  };
-  await initGameBooster();
-  assert.ok(fs.existsSync(file));
+  const frozen = [{ pid: 111, name: 'chrome.exe' }];
+  for (const answer of [() => ({ resumed: [], failed: frozen }), () => { throw new Error('engine gone'); }]) {
+    fs.writeFileSync(file, JSON.stringify(frozen));
+    fakeEngine(answer);
+    await initGameBooster();
+    assert.ok(fs.existsSync(file));
+  }
 });
 
 test('temp cleaning keeps fresh files and the running app, removes old ones', async () => {

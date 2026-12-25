@@ -1,9 +1,7 @@
 import { app } from 'electron';
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { GAME_PRESETS } from '../../src/shared/tweaks-catalog';
 import type {
   ActionResult,
@@ -13,13 +11,13 @@ import type {
   ProcessPriorityLevel,
 } from '../../src/shared/types';
 import { addActionLog } from './backup-manager';
+import { engine, type ProcRef } from './engine';
 import { getCachedGameExes } from './games-library';
-
-const execFileAsync = promisify(execFile);
 
 const POLL_IDLE_INTERVAL_MS = 5000;
 const POLL_PENDING_INTERVAL_MS = 2000;
 const POLL_ACTIVE_GAME_INTERVAL_MS = 3000;
+const LOW_MEMORY_SHARE = 0.15;
 
 // Immutable safety whitelist — NEVER suspend, kill, or tamper with Anti-Cheat or critical Windows processes
 const PROTECTED_PROCESS_BASES = new Set([
@@ -96,10 +94,11 @@ const PROTECTED_PREFIXES = [
 ];
 
 const DEFAULT_CONFIG: AutoBoostConfig = {
+  version: 2,
   enabled: false,
   delaySeconds: 3,
   gamePriority: 'high',
-  cpuAffinityProfile: 'no-cpu0',
+  cpuAffinityProfile: 'default',
   enableKernelTimer: true,
   trimBackgroundRam: true,
   suspendBackgroundProcesses: false,
@@ -109,10 +108,7 @@ const DEFAULT_CONFIG: AutoBoostConfig = {
   aggressiveUiSleep: false,
 };
 
-interface RunningProcessEntry {
-  name: string;
-  pid: number;
-}
+type RunningProcessEntry = ProcRef;
 
 interface PendingGameDetection {
   exeName: string;
@@ -130,13 +126,11 @@ let activeGameName: string | null = null;
 let activeGameExe: string | null = null;
 let activeGamePid: number | null = null;
 let pendingGame: PendingGameDetection | null = null;
-let suspendedPids: number[] = [];
+let suspended: RunningProcessEntry[] = [];
 let lastEvent: string | null = null;
 
-let timerChild: ChildProcess | null = null;
 let timerResolutionMs: number | null = null;
 let timerStartedByAutoBoost = false;
-let cleanupRegistered = false;
 
 let cachedWatchedMap: Map<string, string> | null = null;
 let watchedMapSignature = '';
@@ -171,9 +165,12 @@ function ensureConfigLoaded(): void {
       const parsed = JSON.parse(
         fs.readFileSync(cfgPath, 'utf-8')
       ) as Partial<AutoBoostConfig>;
+      // 1.x switched CPU 0 off for games by default; that was never the user's choice
+      if (parsed.version !== 2 && parsed.cpuAffinityProfile === 'no-cpu0') delete parsed.cpuAffinityProfile;
       config = {
         ...DEFAULT_CONFIG,
         ...parsed,
+        version: 2,
         suspendList: Array.isArray(parsed.suspendList)
           ? parsed.suspendList
           : DEFAULT_CONFIG.suspendList,
@@ -189,7 +186,6 @@ function ensureConfigLoaded(): void {
     config = { ...DEFAULT_CONFIG };
   }
 
-  registerExitCleanup();
   if (config.enabled) {
     startWatchdogLoop();
   }
@@ -229,14 +225,24 @@ function readPersistedSuspended(): RunningProcessEntry[] {
   }
 }
 
+/** The engine skips PIDs that no longer belong to the recorded program. */
+async function resumeProcesses(targets: RunningProcessEntry[]): Promise<number | null> {
+  if (targets.length === 0) return 0;
+  try {
+    const res = await engine.call<{ resumed: ProcRef[]; failed: ProcRef[] }>('resume', { targets });
+    return res.failed.length > 0 ? null : res.resumed.length;
+  } catch {
+    return null;
+  }
+}
+
 /** Resumes everything we suspended. The record is kept if that fails, so the next start can retry. */
 async function resumeSuspended(): Promise<number> {
-  const resumed = await resumePidsViaNt([
-    ...suspendedPids,
-    ...readPersistedSuspended().map((e) => e.pid),
-  ]);
+  const all = [...suspended, ...readPersistedSuspended()];
+  const unique = all.filter((e, i) => all.findIndex((o) => o.pid === e.pid) === i);
+  const resumed = await resumeProcesses(unique);
   if (resumed === null) return 0;
-  suspendedPids = [];
+  suspended = [];
   persistSuspended([]);
   return resumed;
 }
@@ -244,15 +250,7 @@ async function resumeSuspended(): Promise<number> {
 /** Runs at app start: frees processes a crash left frozen, then arms the watchdog if it is enabled. */
 export async function initGameBooster(): Promise<void> {
   const leftovers = readPersistedSuspended();
-  if (leftovers.length > 0) {
-    // Windows reuses PIDs, so only touch one that still belongs to the same program
-    const running = await listRunningProcesses();
-    const alive = leftovers.filter((e) =>
-      running.some((p) => p.pid === e.pid && p.name.toLowerCase() === e.name.toLowerCase())
-    );
-    const resumed = await resumePidsViaNt(alive.map((e) => e.pid));
-    if (running.length > 0 && resumed !== null) persistSuspended([]);
-  }
+  if (leftovers.length > 0 && (await resumeProcesses(leftovers)) !== null) persistSuspended([]);
   ensureConfigLoaded();
 }
 
@@ -275,39 +273,10 @@ function setLastEvent(msg: string): void {
   lastEvent = `[${formatTimeShort()}] ${msg}`;
 }
 
-async function listRunningProcesses(): Promise<RunningProcessEntry[]> {
-  try {
-    const { stdout } = await execFileAsync(
-      'tasklist.exe',
-      ['/FO', 'CSV', '/NH'],
-      {
-        timeout: 3500,
-        windowsHide: true,
-        maxBuffer: 4 * 1024 * 1024,
-      }
-    );
+const listRunningProcesses = (): Promise<RunningProcessEntry[]> =>
+  engine.call<RunningProcessEntry[]>('processes').catch(() => []);
 
-    const list: RunningProcessEntry[] = [];
-    const lines = stdout.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('"')) continue;
-      // Format: "cs2.exe","12345","Console","1","1,234,567 K"
-      const match = trimmed.match(/^"([^"]+)","(\d+)"/);
-      if (!match) continue;
-      const name = match[1];
-      const pid = parseInt(match[2], 10);
-      if (Number.isFinite(pid) && pid > 0) {
-        list.push({ name, pid });
-      }
-    }
-    return list;
-  } catch {
-    return [];
-  }
-}
-
-function isPidAliveNative(pid: number): boolean {
+export function isPidAliveNative(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -363,298 +332,14 @@ function buildWatchedGameMap(): Map<string, string> {
   return map;
 }
 
-async function runPowerShell(script: string, timeoutMs = 6000): Promise<string> {
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    {
-      timeout: timeoutMs,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    }
-  );
-  return stdout.trim();
-}
-
-function computeAffinityMask(profile: CpuAffinityProfile): bigint | null {
-  const logicalCores = Math.min(os.cpus().length || 1, 63);
-  if (logicalCores <= 1 || profile === 'default') return null;
-
-  const allCoresMask = (1n << BigInt(logicalCores)) - 1n;
-
-  if (profile === 'no-cpu0') {
-    return allCoresMask & ~1n;
-  }
-
-  if (profile === 'performance-cores') {
-    // Exclude CPU 0; on large hybrid CPUs (>=12 threads) favor first 75% threads excluding thread 0
-    if (logicalCores >= 12) {
-      const pThreads = Math.max(4, Math.floor(logicalCores * 0.75));
-      const pMask = (1n << BigInt(pThreads)) - 1n;
-      return pMask & ~1n;
-    }
-    return allCoresMask & ~1n;
-  }
-
-  return null;
-}
-
-async function applyPriorityAndAffinity(
+async function applyPriorityAndCores(
   pid: number,
   priority: ProcessPriorityLevel,
-  affinityProfile: CpuAffinityProfile
-): Promise<{ priorityApplied: boolean; affinityApplied: boolean }> {
-  const safePid = Math.trunc(pid);
-  if (!Number.isFinite(safePid) || safePid <= 4) {
-    return { priorityApplied: false, affinityApplied: false };
-  }
-
-  const psPriority =
-    priority === 'high'
-      ? 'High'
-      : priority === 'above_normal'
-        ? 'AboveNormal'
-        : 'Normal';
-  const mask = computeAffinityMask(affinityProfile);
-  const maskStr = mask !== null ? mask.toString() : '0';
-
-  const script = `
-$p = Get-Process -Id ${safePid} -ErrorAction SilentlyContinue
-if (-not $p) { Write-Output '0,0'; exit 0 }
-$pOk = 0
-$aOk = 0
-try {
-  $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::${psPriority}
-  $pOk = 1
-} catch {}
-if (${maskStr} -gt 0) {
-  try {
-    $p.ProcessorAffinity = [IntPtr]::new([Int64]${maskStr})
-    $aOk = 1
-  } catch {}
-}
-Write-Output "$pOk,$aOk"
-`;
-
-  try {
-    const out = await runPowerShell(script, 5000);
-    const [pOk, aOk] = out.split(',');
-    return {
-      priorityApplied: pOk === '1',
-      affinityApplied: aOk === '1',
-    };
-  } catch {
-    return { priorityApplied: false, affinityApplied: false };
-  }
-}
-
-function buildResumeScript(pids: number[]): string {
-  const safePids = Array.from(
-    new Set(pids.filter((id) => Number.isInteger(id) && id > 4))
-  );
-  if (safePids.length === 0) return '';
-
-  return `
-$sig = @'
-using System;
-using System.Runtime.InteropServices;
-public static class FpsmaxNtResume {
-  [DllImport("kernel32.dll", SetLastError=true)]
-  public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-  [DllImport("kernel32.dll", SetLastError=true)]
-  public static extern bool CloseHandle(IntPtr h);
-  [DllImport("ntdll.dll")]
-  public static extern int NtResumeProcess(IntPtr h);
-}
-'@
-Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue | Out-Null
-$count = 0
-foreach ($id in @(${safePids.join(',')})) {
-  $h = [FpsmaxNtResume]::OpenProcess(0x0800, $false, [int]$id)
-  if ($h -ne [IntPtr]::Zero) {
-    try {
-      $st = [FpsmaxNtResume]::NtResumeProcess($h)
-      if ($st -eq 0) { $count++ }
-    } finally {
-      [FpsmaxNtResume]::CloseHandle($h) | Out-Null
-    }
-  }
-}
-Write-Output $count
-`;
-}
-
-/** Number of resumed processes, or null if the script itself failed. */
-async function resumePidsViaNt(pids: number[]): Promise<number | null> {
-  const script = buildResumeScript(pids);
-  if (!script) return 0;
-  try {
-    const parsed = parseInt(await runPowerShell(script, 15000), 10);
-    return Number.isFinite(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-async function applyBatchedGameBoostPs(params: {
-  pid: number;
-  priority: ProcessPriorityLevel;
-  affinityProfile: CpuAffinityProfile;
-  trimRam: boolean;
-  suspendCandidatePids: number[];
-}): Promise<{
-  priorityApplied: boolean;
-  affinityApplied: boolean;
-  trimmedCount: number;
-  suspendedPids: number[];
-}> {
-  const safePid = Math.trunc(params.pid);
-  if (!Number.isFinite(safePid) || safePid <= 4) {
-    return {
-      priorityApplied: false,
-      affinityApplied: false,
-      trimmedCount: 0,
-      suspendedPids: [],
-    };
-  }
-
-  const psPriority =
-    params.priority === 'high'
-      ? 'High'
-      : params.priority === 'above_normal'
-        ? 'AboveNormal'
-        : 'Normal';
-  const mask = computeAffinityMask(params.affinityProfile);
-  const maskStr = mask !== null ? mask.toString() : '0';
-
-  const safeSuspendPids = Array.from(
-    new Set(
-      params.suspendCandidatePids.filter(
-        (id) =>
-          Number.isInteger(id) &&
-          id > 4 &&
-          id !== process.pid &&
-          id !== safePid
-      )
-    )
-  );
-
-  const needsNativeInterop = params.trimRam || safeSuspendPids.length > 0;
-  const protectedList = Array.from(PROTECTED_PROCESS_BASES)
-    .map((p) => `'${p}'`)
-    .join(',');
-
-  const interopBlock = needsNativeInterop
-    ? `
-$sig = @'
-using System;
-using System.Runtime.InteropServices;
-public static class FpsmaxBoostNative {
-  [DllImport("psapi.dll")]
-  public static extern bool EmptyWorkingSet(IntPtr hProcess);
-  [DllImport("kernel32.dll", SetLastError=true)]
-  public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-  [DllImport("kernel32.dll", SetLastError=true)]
-  public static extern bool CloseHandle(IntPtr h);
-  [DllImport("ntdll.dll")]
-  public static extern int NtSuspendProcess(IntPtr h);
-}
-'@
-Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue | Out-Null
-`
-    : '';
-
-  const trimBlock = params.trimRam
-    ? `
-$prot = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($pn in @(${protectedList})) { [void]$prot.Add($pn) }
-foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
-  if ($proc.Id -le 4 -or $proc.Id -eq ${safePid} -or $proc.Id -eq ${process.pid}) { continue }
-  if ($proc.WorkingSet64 -le 40MB) { continue }
-  if ($prot.Contains($proc.ProcessName)) { continue }
-  try {
-    if ([FpsmaxBoostNative]::EmptyWorkingSet($proc.Handle)) { $trimmed++ }
-  } catch {}
-}
-`
-    : '';
-
-  const suspendBlock =
-    safeSuspendPids.length > 0
-      ? `
-foreach ($id in @(${safeSuspendPids.join(',')})) {
-  $h = [FpsmaxBoostNative]::OpenProcess(0x0800, $false, [int]$id)
-  if ($h -ne [IntPtr]::Zero) {
-    try {
-      $st = [FpsmaxBoostNative]::NtSuspendProcess($h)
-      if ($st -eq 0) { $suspOk.Add($id) }
-    } finally {
-      [FpsmaxBoostNative]::CloseHandle($h) | Out-Null
-    }
-  }
-}
-`
-      : '';
-
-  const script = `
-$pOk = 0
-$aOk = 0
-$trimmed = 0
-$suspOk = New-Object System.Collections.Generic.List[int]
-$p = Get-Process -Id ${safePid} -ErrorAction SilentlyContinue
-if ($p) {
-  try {
-    $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::${psPriority}
-    $pOk = 1
-  } catch {}
-  if (${maskStr} -gt 0) {
-    try {
-      $p.ProcessorAffinity = [IntPtr]::new([Int64]${maskStr})
-      $aOk = 1
-    } catch {}
-  }
-}
-${interopBlock}
-${trimBlock}
-${suspendBlock}
-[PSCustomObject]@{ pOk = $pOk; aOk = $aOk; trimmed = $trimmed; suspended = @($suspOk) } | ConvertTo-Json -Compress
-`;
-
-  try {
-    const out = await runPowerShell(script, 8000);
-    if (!out) {
-      return {
-        priorityApplied: false,
-        affinityApplied: false,
-        trimmedCount: 0,
-        suspendedPids: [],
-      };
-    }
-    const parsed = JSON.parse(out) as {
-      pOk?: number;
-      aOk?: number;
-      trimmed?: number;
-      suspended?: number[] | number;
-    };
-    const rawSusp = Array.isArray(parsed.suspended)
-      ? parsed.suspended
-      : typeof parsed.suspended === 'number'
-        ? [parsed.suspended]
-        : [];
-    return {
-      priorityApplied: parsed.pOk === 1,
-      affinityApplied: parsed.aOk === 1,
-      trimmedCount: Math.max(0, Number(parsed.trimmed) || 0),
-      suspendedPids: rawSusp.filter((n) => Number.isInteger(n) && n > 0),
-    };
-  } catch {
-    return {
-      priorityApplied: false,
-      affinityApplied: false,
-      trimmedCount: 0,
-      suspendedPids: [],
-    };
-  }
+  cores: CpuAffinityProfile
+): Promise<{ priority: boolean; cores: number | null }> {
+  return engine
+    .call<{ priority: boolean; cores: number | null }>('tune', { pid, priority, cores })
+    .catch(() => ({ priority: false, cores: null }));
 }
 
 async function activateBoostForGame(
@@ -690,28 +375,24 @@ async function activateBoostForGame(
     }
   }
 
-  // Recorded before suspending: if the script dies halfway we still know what may be frozen
-  if (candidates.length > 0) {
-    suspendedPids = candidates.map((c) => c.pid);
-    persistSuspended(candidates);
+  const tuned = await applyPriorityAndCores(pid, config.gamePriority, config.cpuAffinityProfile);
+  if (tuned.priority) actions.push(`priorytet=${config.gamePriority}`);
+  if (tuned.cores) actions.push(`preferowane wątki CPU: ${tuned.cores}`);
+
+  // With memory to spare, trimming only makes other programs reload from disk mid-game
+  if (config.trimBackgroundRam && os.freemem() / os.totalmem() < LOW_MEMORY_SHARE) {
+    const trimmed = await engine
+      .call<number>('trim', { skip: pid, protected: [...PROTECTED_PROCESS_BASES] })
+      .catch(() => 0);
+    if (trimmed > 0) actions.push(`zwolniono RAM (${trimmed} proc.)`);
   }
 
-  // 1. Batched Priority + CPU Affinity + Optional RAM Trim + Optional Suspend in ONE PowerShell process
-  const batched = await applyBatchedGameBoostPs({
-    pid,
-    priority: config.gamePriority,
-    affinityProfile: config.cpuAffinityProfile,
-    trimRam: config.trimBackgroundRam,
-    suspendCandidatePids: candidates.map((c) => c.pid),
-  });
-
-  if (batched.priorityApplied) actions.push(`priorytet=${config.gamePriority}`);
-  if (batched.affinityApplied) actions.push(`affinity=${config.cpuAffinityProfile}`);
-  if (batched.trimmedCount > 0) actions.push(`RAM trim (${batched.trimmedCount} proc.)`);
-  if (batched.suspendedPids.length > 0) {
-    suspendedPids = batched.suspendedPids;
-    persistSuspended(candidates.filter((c) => suspendedPids.includes(c.pid)));
-    actions.push(`wstrzymano ${batched.suspendedPids.length} proc. w tle`);
+  if (candidates.length > 0) {
+    // Recorded before suspending: if we die halfway the next start knows what may be frozen
+    persistSuspended(candidates);
+    suspended = await engine.call<ProcRef[]>('suspend', { targets: candidates }).catch(() => candidates);
+    persistSuspended(suspended);
+    if (suspended.length > 0) actions.push(`wstrzymano ${suspended.length} proc. w tle`);
   }
 
   // 2. Kernel Timer Resolution
@@ -763,6 +444,22 @@ async function deactivateBoostAfterGameExit(reason: string): Promise<void> {
   }).catch(() => {});
 }
 
+function matchGame(running: RunningProcessEntry[]): PendingGameDetection | null {
+  const watched = buildWatchedGameMap();
+  for (const proc of running) {
+    const displayName = watched.get(proc.name.toLowerCase());
+    if (displayName && !isProtectedProcess(proc.name)) {
+      return { exeName: proc.name, displayName, pid: proc.pid, firstSeenAt: Date.now() };
+    }
+  }
+  return null;
+}
+
+export async function findRunningGame(): Promise<PendingGameDetection | null> {
+  ensureConfigLoaded();
+  return matchGame(await listRunningProcesses());
+}
+
 async function watchdogTick(): Promise<void> {
   if (!config.enabled || isPolling) return;
   isPolling = true;
@@ -793,17 +490,7 @@ async function watchdogTick(): Promise<void> {
     if (running.length === 0) return;
 
     // Otherwise scan for a watched game executable
-    const watchedMap = buildWatchedGameMap();
-    let matched: { exeName: string; displayName: string; pid: number } | null = null;
-
-    for (const proc of running) {
-      const lower = proc.name.toLowerCase();
-      const displayName = watchedMap.get(lower);
-      if (displayName && !isProtectedProcess(lower)) {
-        matched = { exeName: proc.name, displayName, pid: proc.pid };
-        break;
-      }
-    }
+    const matched = matchGame(running);
 
     if (!matched) {
       pendingGame = null;
@@ -863,9 +550,10 @@ function startWatchdogLoop(): void {
   scheduleNextPoll();
 }
 
+/** Called while quitting. The engine resumes everything itself once its input closes. */
 export function disposeGameBooster(): void {
   stopWatchdogLoop();
-  stopTimerHelperSync();
+  if (engine.close()) persistSuspended([]);
 }
 
 function stopWatchdogLoop(): void {
@@ -876,59 +564,10 @@ function stopWatchdogLoop(): void {
   pendingGame = null;
 }
 
-function stopTimerHelperSync(): void {
-  if (timerChild) {
-    try {
-      timerChild.stdin?.end();
-    } catch {
-      // Ignore
-    }
-    try {
-      if (!timerChild.killed) {
-        timerChild.kill();
-      }
-    } catch {
-      // Ignore
-    }
-    timerChild = null;
-  }
+function stopKernelTimer(): void {
+  if (timerResolutionMs === null) return;
   timerResolutionMs = null;
-}
-
-function registerExitCleanup(): void {
-  if (cleanupRegistered) return;
-  cleanupRegistered = true;
-
-  const cleanup = (): void => {
-    stopWatchdogLoop();
-    stopTimerHelperSync();
-  };
-
-  try {
-    app.on('will-quit', () => {
-      cleanup();
-      const script = buildResumeScript([
-        ...suspendedPids,
-        ...readPersistedSuspended().map((e) => e.pid),
-      ]);
-      if (!script) return;
-      try {
-        // Synchronous on purpose: Windows kills async children together with the app
-        execFileSync(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-          { timeout: 10000, windowsHide: true, stdio: 'ignore' }
-        );
-        persistSuspended([]);
-      } catch {
-        // Record stays on disk; initGameBooster retries on next start
-      }
-    });
-  } catch {
-    // Non-electron execution environment
-  }
-
-  process.on('exit', cleanup);
+  void engine.call('timer', { on: false }).catch(() => undefined);
 }
 
 export async function getAutoBoostStatus(): Promise<AutoBoostStatus> {
@@ -937,7 +576,7 @@ export async function getAutoBoostStatus(): Promise<AutoBoostStatus> {
     watching: config.enabled,
     activeGameName,
     activeGamePid,
-    suspendedPids: [...suspendedPids],
+    suspendedPids: suspended.map((p) => p.pid),
     timerResolutionMs,
     lastEvent,
     config: {
@@ -978,7 +617,7 @@ export async function updateAutoBoostConfig(
     startWatchdogLoop();
   } else if (!config.enabled && wasEnabled) {
     stopWatchdogLoop();
-    if (activeGamePid !== null || suspendedPids.length > 0) {
+    if (activeGamePid !== null || suspended.length > 0) {
       await deactivateBoostAfterGameExit('Wyłączono Auto-Game-Boost');
     } else {
       setLastEvent('Auto-Game-Boost Watchdog zatrzymany.');
@@ -994,7 +633,7 @@ export async function setKernelTimerResolution(
   ensureConfigLoaded();
 
   if (!enabled) {
-    stopTimerHelperSync();
+    stopKernelTimer();
     timerStartedByAutoBoost = false;
     setLastEvent('Przywrócono domyślną rozdzielczość zegara systemowego Windows.');
     return {
@@ -1003,131 +642,17 @@ export async function setKernelTimerResolution(
     };
   }
 
-  if (timerChild && !timerChild.killed && timerResolutionMs !== null) {
+  try {
+    timerResolutionMs = await engine.call<number>('timer', { on: true });
+  } catch (err: unknown) {
     return {
-      success: true,
-      message: `Zegar jądra jest już aktywny (${timerResolutionMs} ms).`,
+      success: false,
+      message: 'Nie udało się aktywować precyzyjnego zegara Windows.',
+      details: err instanceof Error ? err.message : String(err),
     };
   }
-
-  stopTimerHelperSync();
-
-  const psScript = `
-$sig = @'
-using System;
-using System.Runtime.InteropServices;
-public static class FpsmaxTimer {
-  [DllImport("winmm.dll")]
-  public static extern uint timeBeginPeriod(uint uMilliseconds);
-  [DllImport("winmm.dll")]
-  public static extern uint timeEndPeriod(uint uMilliseconds);
-  [DllImport("ntdll.dll")]
-  public static extern int NtSetTimerResolution(uint DesiredResolution, bool SetResolution, out uint CurrentResolution);
-}
-'@
-Add-Type -TypeDefinition $sig -ErrorAction Stop
-[FpsmaxTimer]::timeBeginPeriod(1) | Out-Null
-[uint32]$cur = 10000
-$ntOk = $false
-try {
-  $st = [FpsmaxTimer]::NtSetTimerResolution(5000, $true, [ref]$cur)
-  if ($st -eq 0) { $ntOk = $true }
-} catch {}
-$ms = if ($ntOk) { [Math]::Round($cur / 10000.0, 2) } else { 1.0 }
-[Console]::Out.WriteLine("READY:$ms")
-[Console]::Out.Flush()
-try {
-  [void][Console]::In.ReadLine()
-} finally {
-  if ($ntOk) {
-    [uint32]$tmp = 0
-    [void][FpsmaxTimer]::NtSetTimerResolution(5000, $false, [ref]$tmp)
-  }
-  [void][FpsmaxTimer]::timeEndPeriod(1)
-}
-`;
-
-  return new Promise<ActionResult>((resolve) => {
-    let settled = false;
-    const child = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-Command',
-        psScript,
-      ],
-      {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      }
-    );
-
-    timerChild = child;
-
-    const finish = (res: ActionResult): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeoutHandle);
-      resolve(res);
-    };
-
-    const timeoutHandle = setTimeout(() => {
-      stopTimerHelperSync();
-      finish({
-        success: false,
-        message: 'Przekroczono limit czasu uruchamiania zegara jądra (4s).',
-      });
-    }, 4500);
-
-    let buffer = '';
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (settled) return;
-      if (buffer.length > 4096) {
-        buffer = buffer.slice(-1024);
-      }
-      buffer += chunk.toString('utf-8');
-      const match = buffer.match(/READY:([0-9.]+)/);
-      if (match) {
-        const parsedMs = parseFloat(match[1]);
-        timerResolutionMs = Number.isFinite(parsedMs) ? parsedMs : 1.0;
-        setLastEvent(`Aktywowano precyzyjny zegar jądra (${timerResolutionMs} ms).`);
-        finish({
-          success: true,
-          message: `Aktywowano zegar jądra Windows (${timerResolutionMs} ms).`,
-        });
-      }
-    });
-
-    child.on('exit', () => {
-      if (timerChild === child) {
-        timerChild = null;
-        timerResolutionMs = null;
-      }
-      if (!settled) {
-        finish({
-          success: false,
-          message: 'Nie udało się aktywować precyzyjnego zegara jądra Windows.',
-        });
-      }
-    });
-
-    child.on('error', (err) => {
-      if (timerChild === child) {
-        timerChild = null;
-        timerResolutionMs = null;
-      }
-      finish({
-        success: false,
-        message: 'Błąd uruchamiania pomocnika zegara jądra.',
-        details: err.message,
-      });
-    });
-  });
+  setLastEvent(`Aktywowano precyzyjny zegar (${timerResolutionMs} ms).`);
+  return { success: true, message: `Aktywowano precyzyjny zegar Windows (${timerResolutionMs} ms).` };
 }
 
 export async function testAutoBoost(gameExe?: string): Promise<ActionResult> {
@@ -1137,7 +662,7 @@ export async function testAutoBoost(gameExe?: string): Promise<ActionResult> {
   if (running.length === 0) {
     return {
       success: false,
-      message: 'Nie udało się pobrać listy uruchomionych procesów (tasklist).',
+      message: 'Nie udało się pobrać listy uruchomionych procesów.',
     };
   }
 
@@ -1202,12 +727,10 @@ export async function emergencyRevertAutoBoost(): Promise<ActionResult> {
   const resumedCount = await resumeSuspended();
 
   if (activeGamePid !== null) {
-    await applyPriorityAndAffinity(activeGamePid, 'normal', 'default').catch(
-      () => {}
-    );
+    await applyPriorityAndCores(activeGamePid, 'normal', 'default');
   }
 
-  stopTimerHelperSync();
+  stopKernelTimer();
   timerStartedByAutoBoost = false;
 
   config.enabled = false;

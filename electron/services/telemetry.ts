@@ -19,15 +19,14 @@ import type {
   SystemTelemetry,
 } from '../../src/shared/types';
 import { getFpsmaxDataDir } from './backup-manager';
+import { engine } from './engine';
 
 const execFileAsync = promisify(execFile);
 
 const DRIVES_TTL_MS = 30_000;
-const DRIVES_META_TTL_MS = 5 * 60_000;
+const DRIVES_META_TTL_MS = 60 * 60_000; // labels and drive type; free space is read natively every 30 s
 const PING_TTL_MS = 10_000;
-const GPU_TTL_MS = 4_000;
-const WMI_GPU_TTL_MS = 10 * 60_000;
-const WMI_GPU_NVIDIA_TTL_MS = 30 * 60_000;
+const GPU_TTL_MS = 900;
 const DISPLAYS_TTL_MS = 10 * 60_000;
 const NETWORK_NAME_TTL_MS = 15_000;
 const PS_MAX_BUFFER = 2 * 1024 * 1024;
@@ -62,26 +61,6 @@ let pingInFlight: Promise<number | null> | null = null;
 let gpuCache: GpuLiveStats[] = [];
 let gpuUpdatedAt = 0;
 let gpuInFlight: Promise<GpuLiveStats[]> | null = null;
-
-interface WindowsGpuPerfSample {
-  utilizationPercent: number | null;
-  vramUsedMb: number | null;
-}
-
-const GPU_PERF_TTL_MS = 6_000;
-const GPU_PERF_STALE_FALLBACK_MS = 20_000;
-const GPU_PERF_FAILURE_BACKOFF_MS = 60_000;
-let gpuPerfCache: WindowsGpuPerfSample | null = null;
-let gpuPerfUpdatedAt = 0;
-let gpuPerfFailureCount = 0;
-let gpuPerfNextRetryAt = 0;
-let gpuPerfInFlight: Promise<WindowsGpuPerfSample> | null = null;
-
-let wmiGpuCache: GpuLiveStats[] = [];
-let wmiGpuUpdatedAt = 0;
-let wmiGpuInFlight: Promise<GpuLiveStats[]> | null = null;
-
-let nvidiaSmiPath: string | null | undefined = undefined;
 
 let displaysCache: DisplayInfo[] = [];
 let displaysUpdatedAt = 0;
@@ -204,410 +183,20 @@ function getActiveNetworkNameInstant(): string {
   return fallback;
 }
 
-function parseNullableNumber(raw: string | undefined): number | null {
-  if (!raw) return null;
-  const cleaned = raw.trim();
-  if (!cleaned || /n\/a|not supported|\[/i.test(cleaned)) return null;
-  const num = Number(cleaned.replace(',', '.'));
-  return Number.isFinite(num) ? num : null;
-}
-
-function detectGpuVendor(name: string): GpuLiveStats['vendor'] {
-  if (/nvidia|geforce|quadro|rtx|gtx/i.test(name)) return 'NVIDIA';
-  if (/amd|radeon|rx\s?\d|vega|firepro/i.test(name)) return 'AMD';
-  if (/intel|arc|uhd|iris|hd graphics/i.test(name)) return 'Intel';
-  return 'Unknown';
-}
-
-function resolveNvidiaSmiPath(): string | null {
-  if (nvidiaSmiPath !== undefined) return nvidiaSmiPath;
-  const candidates = [
-    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'nvidia-smi.exe'),
-    'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe',
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      nvidiaSmiPath = candidate;
-      return nvidiaSmiPath;
-    }
-  }
-  nvidiaSmiPath = 'nvidia-smi.exe';
-  return nvidiaSmiPath;
-}
-
-async function queryNvidiaSmi(): Promise<GpuLiveStats[]> {
-  const exe = resolveNvidiaSmiPath();
-  if (!exe) return [];
-
-  try {
-    const { stdout } = await execFileAsync(
-      exe,
-      [
-        '--query-gpu=name,driver_version,temperature.gpu,utilization.gpu,memory.used,memory.total,clocks.gr,clocks.mem,power.draw,power.limit,fan.speed',
-        '--format=csv,noheader,nounits',
-      ],
-      {
-        timeout: 3000,
-        windowsHide: true,
-        maxBuffer: 512 * 1024,
-      }
-    );
-
-    const lines = stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    const result: GpuLiveStats[] = [];
-    for (const line of lines) {
-      const parts = line.split(',').map((p) => p.trim());
-      if (parts.length < 6) continue;
-      const [
-        name,
-        driverVersion,
-        temp,
-        util,
-        vramUsed,
-        vramTotal,
-        coreClock,
-        memClock,
-        powerDraw,
-        powerLimit,
-        fan,
-      ] = parts;
-
-      result.push({
-        name: name || 'NVIDIA GPU',
-        vendor: 'NVIDIA',
-        driverVersion: driverVersion || 'Nieznany',
-        vramTotalMb: Math.round(parseNullableNumber(vramTotal) ?? 0),
-        vramUsedMb:
-          parseNullableNumber(vramUsed) !== null
-            ? Math.round(parseNullableNumber(vramUsed)!)
-            : null,
-        temperatureC:
-          parseNullableNumber(temp) !== null ? Math.round(parseNullableNumber(temp)!) : null,
-        utilizationPercent:
-          parseNullableNumber(util) !== null ? Math.round(parseNullableNumber(util)!) : null,
-        coreClockMhz:
-          parseNullableNumber(coreClock) !== null
-            ? Math.round(parseNullableNumber(coreClock)!)
-            : null,
-        memClockMhz:
-          parseNullableNumber(memClock) !== null
-            ? Math.round(parseNullableNumber(memClock)!)
-            : null,
-        powerWatts:
-          parseNullableNumber(powerDraw) !== null
-            ? Number(parseNullableNumber(powerDraw)!.toFixed(1))
-            : null,
-        powerLimitWatts:
-          parseNullableNumber(powerLimit) !== null
-            ? Number(parseNullableNumber(powerLimit)!.toFixed(1))
-            : null,
-        fanPercent:
-          parseNullableNumber(fan) !== null ? Math.round(parseNullableNumber(fan)!) : null,
-        nvidiaSmiAvailable: true,
-      });
-    }
-    return result;
-  } catch {
-    if (nvidiaSmiPath === 'nvidia-smi.exe') {
-      // Not present in PATH either
-      nvidiaSmiPath = null;
-    }
-    return [];
-  }
-}
-
-async function queryWmiGpus(hasNvidiaLive = false): Promise<GpuLiveStats[]> {
-  const now = Date.now();
-  const ttl = hasNvidiaLive ? WMI_GPU_NVIDIA_TTL_MS : WMI_GPU_TTL_MS;
-  if (wmiGpuUpdatedAt > 0 && now - wmiGpuUpdatedAt < ttl) {
-    return wmiGpuCache;
-  }
-  if (wmiGpuInFlight) return wmiGpuInFlight;
-
-  wmiGpuInFlight = (async () => {
-    try {
-      const psScript = `
-$gpus = Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object {
-  $vramBytes = 0
-  if ($_.AdapterRAM -and $_.AdapterRAM -gt 0) { $vramBytes = [uint64]$_.AdapterRAM }
-  [PSCustomObject]@{
-    name = [string]$_.Name
-    driverVersion = [string]$_.DriverVersion
-    vramMb = [int][Math]::Round($vramBytes / 1MB)
-  }
-}
-$regVram = @{}
-Get-ItemProperty -Path 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object {
-  if ($_.DriverDesc -and $_.'HardwareInformation.qwMemorySize') {
-    $regVram[[string]$_.DriverDesc] = [int][Math]::Round([uint64]$_.'HardwareInformation.qwMemorySize' / 1MB)
-  }
-}
-$perfOk = $false; $perfUsage = $null; $perfVramMb = $null
-if (-not ${hasNvidiaLive ? '$true' : '$false'}) {
-  try {
-    $v = 0.0
-    $s2 = [wmisearcher]'SELECT DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory'
-    foreach ($o in $s2.Get()) { $perfOk = $true; $d = [double]$o['DedicatedUsage']; if ($d -gt $v) { $v = $d } }
-    if ($perfOk) {
-      $u = 0.0
-      $s1 = [wmisearcher]"SELECT UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine WHERE Name LIKE '%engtype_3D%' AND UtilizationPercentage > 0"
-      foreach ($o in $s1.Get()) { $u += [double]$o['UtilizationPercentage'] }
-      $perfUsage = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round($u)))
-      $perfVramMb = [int][Math]::Max(0, [Math]::Round($v / 1MB))
-    }
-  } catch {}
-}
-$out = @($gpus) | ForEach-Object {
-  $mb = $_.vramMb
-  if ($regVram.ContainsKey($_.name) -and $regVram[$_.name] -gt $mb) { $mb = $regVram[$_.name] }
-  [PSCustomObject]@{ name = $_.name; driverVersion = $_.driverVersion; vramMb = $mb }
-}
-[PSCustomObject]@{ gpus = @($out); perfOk = $perfOk; usage = $perfUsage; vramUsedMb = $perfVramMb } | ConvertTo-Json -Compress
-`;
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        { timeout: 5000, windowsHide: true, maxBuffer: PS_MAX_BUFFER }
-      );
-
-      const raw = stdout.trim();
-      if (!raw) return wmiGpuCache;
-      const parsed = JSON.parse(raw) as {
-        gpus?: Array<{ name?: string; driverVersion?: string; vramMb?: number }>;
-        perfOk?: boolean;
-        usage?: number | null;
-        vramUsedMb?: number | null;
-      };
-      const rawGpus = parsed.gpus ?? [];
-      const list = Array.isArray(rawGpus) ? rawGpus : [rawGpus];
-
-      if (parsed.perfOk && (typeof parsed.usage === 'number' || typeof parsed.vramUsedMb === 'number')) {
-        gpuPerfCache = {
-          utilizationPercent:
-            typeof parsed.usage === 'number'
-              ? Math.max(0, Math.min(100, Math.round(parsed.usage)))
-              : null,
-          vramUsedMb:
-            typeof parsed.vramUsedMb === 'number'
-              ? Math.max(0, Math.round(parsed.vramUsedMb))
-              : null,
-        };
-        gpuPerfUpdatedAt = Date.now();
-      }
-
-      wmiGpuCache = list
-        .filter((g) => g.name && !/Microsoft Basic Display|Parsec|Virtual/i.test(g.name))
-        .map((g) => {
-          const name = (g.name || 'Karta graficzna').trim();
-          return {
-            name,
-            vendor: detectGpuVendor(name),
-            driverVersion: (g.driverVersion || 'Nieznany').trim(),
-            vramTotalMb: typeof g.vramMb === 'number' && g.vramMb > 0 ? g.vramMb : 0,
-            vramUsedMb: null,
-            temperatureC: null,
-            utilizationPercent: null,
-            coreClockMhz: null,
-            memClockMhz: null,
-            powerWatts: null,
-            powerLimitWatts: null,
-            fanPercent: null,
-            nvidiaSmiAvailable: false,
-          };
-        });
-      wmiGpuUpdatedAt = Date.now();
-      return wmiGpuCache;
-    } catch {
-      return wmiGpuCache;
-    } finally {
-      wmiGpuInFlight = null;
-    }
-  })();
-
-  return wmiGpuInFlight;
-}
-
-const WINDOWS_GPU_PERF_ENCODED_CMD = Buffer.from(
-  [
-    '$ProgressPreference = "SilentlyContinue"',
-    '$ok = 0; $u = 0.0; $v = 0.0',
-    'try {',
-    '  $s2 = [wmisearcher]"SELECT DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory"',
-    '  foreach ($o in $s2.Get()) { $ok = 1; $d = [double]$o["DedicatedUsage"]; if ($d -gt $v) { $v = $d } }',
-    '  if ($ok -eq 1) {',
-    '    $s1 = [wmisearcher]"SELECT UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine WHERE Name LIKE \'%engtype_3D%\' AND UtilizationPercentage > 0"',
-    '    foreach ($o in $s1.Get()) { $u += [double]$o["UtilizationPercentage"] }',
-    '  }',
-    '} catch {}',
-    'if ($ok -eq 0) {',
-    '  try {',
-    '    $c = Get-Counter -Counter @("\\GPU Engine(*engtype_3D)\\Utilization Percentage", "\\GPU Adapter Memory(*)\\Dedicated Usage") -ErrorAction Stop',
-    '    $samples = @($c.CounterSamples)',
-    '    if ($samples.Count -gt 0) {',
-    '      $ok = 1',
-    '      $u = ($samples | Where-Object { $_.Path -like "*gpu engine*" } | Measure-Object -Property CookedValue -Sum).Sum',
-    '      $v = ($samples | Where-Object { $_.Path -like "*gpu adapter memory*" } | Measure-Object -Property CookedValue -Maximum).Maximum',
-    '    }',
-    '  } catch {}',
-    '}',
-    '$pct = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round([double]$u)))',
-    '$mb = [int][Math]::Max(0, [Math]::Round([double]$v / 1MB))',
-    '[Console]::WriteLine("$ok,$pct,$mb")',
-  ].join('\n'),
-  'utf16le'
-).toString('base64');
-
-async function queryWindowsGpuPerfCounters(): Promise<WindowsGpuPerfSample> {
-  const now = Date.now();
-  if (gpuPerfCache && now - gpuPerfUpdatedAt < GPU_PERF_TTL_MS) {
-    return gpuPerfCache;
-  }
-  if (gpuPerfNextRetryAt > now) {
-    return gpuPerfCache && now - gpuPerfUpdatedAt < GPU_PERF_STALE_FALLBACK_MS
-      ? gpuPerfCache
-      : { utilizationPercent: null, vramUsedMb: null };
-  }
-  if (gpuPerfInFlight) return gpuPerfInFlight;
-
-  gpuPerfInFlight = (async () => {
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-EncodedCommand',
-          WINDOWS_GPU_PERF_ENCODED_CMD,
-        ],
-        { timeout: 2500, windowsHide: true, maxBuffer: 512 * 1024 }
-      );
-
-      const line = stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => /^\d+,\d+,\d+$/.test(l))
-        .pop();
-
-      if (line) {
-        const [okStr, pctStr, mbStr] = line.split(',');
-        if (okStr === '1') {
-          const pct = Math.max(0, Math.min(100, parseInt(pctStr, 10)));
-          const mb = Math.max(0, parseInt(mbStr, 10));
-          gpuPerfCache = {
-            utilizationPercent: Number.isFinite(pct) ? pct : null,
-            vramUsedMb: Number.isFinite(mb) ? mb : null,
-          };
-          gpuPerfUpdatedAt = Date.now();
-          gpuPerfFailureCount = 0;
-          gpuPerfNextRetryAt = 0;
-          return gpuPerfCache;
-        }
-      }
-
-      gpuPerfFailureCount += 1;
-      if (gpuPerfFailureCount >= 2) {
-        gpuPerfNextRetryAt = Date.now() + GPU_PERF_FAILURE_BACKOFF_MS;
-      }
-
-      if (gpuPerfCache && Date.now() - gpuPerfUpdatedAt < GPU_PERF_STALE_FALLBACK_MS) {
-        return gpuPerfCache;
-      }
-      return { utilizationPercent: null, vramUsedMb: null };
-    } catch {
-      gpuPerfFailureCount += 1;
-      if (gpuPerfFailureCount >= 2) {
-        gpuPerfNextRetryAt = Date.now() + GPU_PERF_FAILURE_BACKOFF_MS;
-      }
-      if (gpuPerfCache && Date.now() - gpuPerfUpdatedAt < GPU_PERF_STALE_FALLBACK_MS) {
-        return gpuPerfCache;
-      }
-      return { utilizationPercent: null, vramUsedMb: null };
-    } finally {
-      gpuPerfInFlight = null;
-    }
-  })();
-
-  return gpuPerfInFlight;
-}
-
 export async function getGpuStats(): Promise<GpuLiveStats[]> {
-  const now = Date.now();
-  const effectiveTtl =
-    gpuCache.length > 0 && !gpuCache[0].nvidiaSmiAvailable
-      ? GPU_PERF_TTL_MS
-      : GPU_TTL_MS;
-  if (gpuCache.length > 0 && now - gpuUpdatedAt < effectiveTtl) {
-    return gpuCache.map((g) => ({ ...g }));
-  }
-  if (gpuInFlight) {
-    const res = await gpuInFlight;
-    return res.map((g) => ({ ...g }));
-  }
-
-  gpuInFlight = (async () => {
-    const nvGpus = await queryNvidiaSmi();
-    const wmiGpus = await queryWmiGpus(nvGpus.length > 0);
-    const perf =
-      nvGpus.length === 0 && wmiGpus.length > 0
-        ? await queryWindowsGpuPerfCounters()
-        : null;
-
-    const combined: GpuLiveStats[] = nvGpus.map((g) => ({ ...g }));
-
-    for (const wmi of wmiGpus) {
-      const duplicate = combined.some(
-        (existing) =>
-          existing.vendor === wmi.vendor &&
-          (existing.name.toLowerCase().includes(wmi.name.toLowerCase()) ||
-            wmi.name.toLowerCase().includes(existing.name.toLowerCase()))
-      );
-      if (!duplicate) {
-        combined.push({ ...wmi });
-      }
-    }
-
-    // When nvidia-smi is absent (AMD / Intel GPUs), populate live 3D % and Dedicated VRAM via Windows GPU counters
-    if (nvGpus.length === 0 && combined.length > 0 && perf) {
-      if (perf.utilizationPercent !== null || perf.vramUsedMb !== null) {
-        // Attach live counters to the primary discrete AMD/Intel GPU (highest VRAM first)
-        let targetIdx = 0;
-        let maxVram = -1;
-        for (let i = 0; i < combined.length; i += 1) {
-          if (combined[i].vramTotalMb > maxVram) {
-            maxVram = combined[i].vramTotalMb;
-            targetIdx = i;
-          }
-        }
-        const target = combined[targetIdx];
-        if (perf.utilizationPercent !== null) {
-          target.utilizationPercent = perf.utilizationPercent;
-        }
-        if (perf.vramUsedMb !== null) {
-          target.vramUsedMb =
-            target.vramTotalMb > 0
-              ? Math.min(target.vramTotalMb, perf.vramUsedMb)
-              : perf.vramUsedMb;
-        }
-      }
-    }
-
-    gpuCache = combined;
-    gpuUpdatedAt = Date.now();
-    return combined;
-  })();
-
-  try {
-    const res = await gpuInFlight;
-    return res.map((g) => ({ ...g }));
-  } finally {
-    gpuInFlight = null;
-  }
+  if (gpuCache.length > 0 && Date.now() - gpuUpdatedAt < GPU_TTL_MS) return gpuCache.map((g) => ({ ...g }));
+  gpuInFlight ??= engine
+    .call<GpuLiveStats[]>('gpu')
+    .then((gpus) => {
+      gpuCache = gpus;
+      return gpus;
+    })
+    .catch(() => gpuCache)
+    .finally(() => {
+      gpuUpdatedAt = Date.now();
+      gpuInFlight = null;
+    });
+  return (await gpuInFlight).map((g) => ({ ...g }));
 }
 
 async function refreshDrivesSpaceNative(): Promise<boolean> {
@@ -838,88 +427,12 @@ async function refreshDisplays(force = false): Promise<DisplayInfo[]> {
       electronDisplays = [];
     }
 
-    // Query max supported refresh rate at current resolution via Win32 EnumDisplaySettingsW
-    // Only runs once on cold start or when Electron screen reports a display/metrics change!
-    let psDisplayInfo: Array<{
-      deviceName: string;
-      width: number;
-      height: number;
-      currentHz: number;
-      maxHz: number;
-      isPrimary: boolean;
-    }> = [];
+    const native = await engine
+      .call<{ width: number; height: number; currentHz: number; maxHz: number; isPrimary: boolean }[]>('displays')
+      .catch(() => []);
 
-    try {
-      const psScript = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class FpsmaxDisplayHelper {
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  public struct DEVMODE {
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-    public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra;
-    public int dmFields;
-    public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
-    public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-    public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
-    public int dmDisplayFlags; public int dmDisplayFrequency;
-    public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
-    public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
-  }
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-  public static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
-}
-"@ -ErrorAction Stop
-
-Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-$results = New-Object System.Collections.Generic.List[object]
-foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
-  $dm = New-Object FpsmaxDisplayHelper+DEVMODE
-  $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
-  $curW = $scr.Bounds.Width; $curH = $scr.Bounds.Height; $curHz = 60
-  if ([FpsmaxDisplayHelper]::EnumDisplaySettingsW($scr.DeviceName, -1, [ref]$dm)) {
-    $curW = $dm.dmPelsWidth; $curH = $dm.dmPelsHeight; $curHz = $dm.dmDisplayFrequency
-  }
-  $maxHz = $curHz
-  $i = 0
-  while ($i -lt 512) {
-    $m = New-Object FpsmaxDisplayHelper+DEVMODE
-    $m.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($m)
-    if (-not [FpsmaxDisplayHelper]::EnumDisplaySettingsW($scr.DeviceName, $i, [ref]$m)) { break }
-    if ($m.dmPelsWidth -eq $curW -and $m.dmPelsHeight -eq $curH -and $m.dmDisplayFrequency -gt $maxHz) {
-      $maxHz = $m.dmDisplayFrequency
-    }
-    $i++
-  }
-  $results.Add([PSCustomObject]@{
-    deviceName = $scr.DeviceName
-    width = $curW
-    height = $curH
-    currentHz = $curHz
-    maxHz = $maxHz
-    isPrimary = $scr.Primary
-  })
-}
-ConvertTo-Json -InputObject @($results) -Compress
-`;
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        { timeout: 6000, windowsHide: true, maxBuffer: PS_MAX_BUFFER }
-      );
-      const raw = stdout.trim();
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        psDisplayInfo = Array.isArray(parsed) ? parsed : [parsed];
-      }
-    } catch {
-      psDisplayInfo = [];
-    }
-
-    if (psDisplayInfo.length > 0) {
-      displaysCache = psDisplayInfo.map((d, idx) => {
+    if (native.length > 0) {
+      displaysCache = native.map((d, idx) => {
         const matchedElectron = electronDisplays[idx];
         const label =
           matchedElectron?.label?.trim() ||
@@ -1024,11 +537,7 @@ function triggerStaleBackgroundRefreshes(): Promise<void>[] {
   if (now - pingUpdatedAt >= PING_TTL_MS && !pingInFlight) {
     started.push(refreshPing().then(() => undefined));
   }
-  const effectiveGpuTtl =
-    gpuCache.length > 0 && !gpuCache[0].nvidiaSmiAvailable
-      ? GPU_PERF_TTL_MS
-      : GPU_TTL_MS;
-  if (now - gpuUpdatedAt >= effectiveGpuTtl && !gpuInFlight) {
+  if (now - gpuUpdatedAt >= GPU_TTL_MS && !gpuInFlight) {
     started.push(getGpuStats().then(() => undefined));
   }
   if (now - displaysUpdatedAt >= DISPLAYS_TTL_MS && !displaysInFlight) {

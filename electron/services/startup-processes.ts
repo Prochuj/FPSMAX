@@ -26,6 +26,7 @@ import type {
   TelemetryTaskItem,
   WindowsServiceInfo,
 } from '../../src/shared/types';
+import { engine, type ProcRef } from './engine';
 import { getAdminStatus } from './admin';
 import { addActionLog, recordBackup } from './backup-manager';
 
@@ -1387,39 +1388,16 @@ async function toggleProcessSuspend(pid: number, suspend: boolean): Promise<Acti
     };
   }
 
-  const fnName = suspend ? 'NtSuspendProcess' : 'NtResumeProcess';
-  const script = `
-    $code = @'
-    using System;
-    using System.Runtime.InteropServices;
-    public static class FpsmaxNtProc {
-      [DllImport("kernel32.dll", SetLastError = true)]
-      public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-      [DllImport("kernel32.dll", SetLastError = true)]
-      public static extern bool CloseHandle(IntPtr handle);
-      [DllImport("ntdll.dll")]
-      public static extern int NtSuspendProcess(IntPtr processHandle);
-      [DllImport("ntdll.dll")]
-      public static extern int NtResumeProcess(IntPtr processHandle);
-    }
-'@
-    Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
-    $h = [FpsmaxNtProc]::OpenProcess(0x0800, $false, ${pid})
-    if ($h -eq [IntPtr]::Zero) { throw 'Nie można otworzyć uchwytu procesu (wymagane uprawnienia administratora).' }
-    try {
-      $status = [FpsmaxNtProc]::${fnName}($h)
-      if ($status -ne 0) { throw "Kod błędu NTSTATUS: $status" }
-    } finally {
-      [FpsmaxNtProc]::CloseHandle($h) | Out-Null
-    }
-  `;
-
-  const res = await runPowerShell(script, 8000);
-  if (!res.ok) {
+  const targets = [{ name, pid }];
+  const ok = await (suspend
+    ? engine.call<ProcRef[]>('suspend', { targets }).then((done) => done.length > 0)
+    : engine.call<{ resumed: ProcRef[] }>('resume', { targets }).then((r) => r.resumed.length > 0)
+  ).catch(() => false);
+  if (!ok) {
     return {
       success: false,
-      requiresAdmin: /administrator|access|denied|uchwytu/i.test(res.stderr),
-      message: `Nie udało się ${suspend ? 'wstrzymać' : 'wznowić'} procesu „${name}”: ${res.stderr || 'błąd'}`,
+      requiresAdmin: true,
+      message: `Nie udało się ${suspend ? 'wstrzymać' : 'wznowić'} procesu „${name}”. Może wymagać uprawnień administratora.`,
     };
   }
 
@@ -1466,28 +1444,19 @@ export async function setProcessPriority(
     };
   }
 
-  const map: Record<ProcessPriorityLevel, string> = {
-    normal: 'Normal',
-    above_normal: 'AboveNormal',
-    high: 'High',
-  };
-  const targetPriority = map[priority] ?? 'Normal';
-
-  const script = `
-    $p = Get-Process -Id ${pid} -ErrorAction Stop
-    $p.PriorityClass = '${targetPriority}'
-  `;
-  const res = await runPowerShell(script, 8000);
-  if (!res.ok) {
+  const res = await engine
+    .call<{ priority: boolean; error: string | null }>('tune', { pid, priority })
+    .catch((err: Error) => ({ priority: false, error: err.message }));
+  if (!res.priority) {
     return {
       success: false,
-      requiresAdmin: /access|denied|odmowa/i.test(res.stderr),
-      message: `Nie udało się zmienić priorytetu „${name}”: ${res.stderr || 'odmowa dostępu'}`,
+      requiresAdmin: true,
+      message: `Nie udało się zmienić priorytetu „${name}”: ${res.error ?? 'odmowa dostępu'}`,
     };
   }
 
   processesCache = null;
-  const msg = `Ustawiono priorytet ${targetPriority} dla procesu „${name}” (PID ${pid}).`;
+  const msg = `Ustawiono priorytet (${priority}) dla procesu „${name}” (PID ${pid}).`;
   await addActionLog({
     module: 'startup',
     action: 'Zmiana priorytetu procesu',
@@ -1518,27 +1487,20 @@ export async function setProcessAffinity(
     };
   }
 
-  const cores = Math.min(62, Math.max(1, os.cpus().length));
-  const allMask = (1n << BigInt(cores)) - 1n;
-  let mask = allMask;
-
-  if (profile === 'no-cpu0' && cores > 1) {
-    mask = allMask ^ 1n;
-  } else if (profile === 'performance-cores' && cores >= 6) {
-    const pCount = Math.max(4, Math.ceil(cores * 0.6));
-    mask = ((1n << BigInt(pCount)) - 1n) ^ 1n;
-  }
-
-  const script = `
-    $p = Get-Process -Id ${pid} -ErrorAction Stop
-    $p.ProcessorAffinity = [IntPtr]::new([Int64]${mask.toString()})
-  `;
-  const res = await runPowerShell(script, 8000);
-  if (!res.ok) {
+  const res = await engine
+    .call<{ cores: number | null; error: string | null }>('tune', { pid, cores: profile })
+    .catch((err: Error) => ({ cores: null, error: err.message }));
+  if (res.cores === null) {
     return {
       success: false,
-      requiresAdmin: /access|denied|odmowa/i.test(res.stderr),
-      message: `Nie udało się ustawić koligacji CPU dla „${name}”: ${res.stderr || 'odmowa dostępu'}`,
+      requiresAdmin: true,
+      message: `Nie udało się ustawić rdzeni CPU dla „${name}”: ${res.error ?? 'odmowa dostępu'}`,
+    };
+  }
+  if (res.cores === 0 && profile !== 'default') {
+    return {
+      success: true,
+      message: `Ten procesor nie wymaga ograniczania rdzeni, więc „${name}” dalej korzysta ze wszystkich.`,
     };
   }
 

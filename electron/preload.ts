@@ -4,6 +4,8 @@ import type {
   AutoBoostConfig,
   CpuAffinityProfile,
   DnsPresetId,
+  FpsStatus,
+  FpsTest,
   FpsmaxApi,
   GameOptimizeOptions,
   LegacyPanelId,
@@ -58,6 +60,20 @@ const api: PreloadFpsmaxApi = {
   getAppSettings: () => ipcRenderer.invoke('settings:get'),
   updateAppSettings: (patch: Partial<AppSettings>) =>
     ipcRenderer.invoke('settings:update', patch),
+
+  // FPS measurement
+  getFpsStatus: () => ipcRenderer.invoke('fps:getStatus'),
+  onFpsStatusChange: (cb: (status: FpsStatus) => void) => subscribeIpc<FpsStatus>('fps:status', cb),
+  getMeasurableWindows: () => ipcRenderer.invoke('fps:getWindows'),
+  startFps: (pid: number, name: string) => ipcRenderer.invoke('fps:start', pid, name),
+  stopFps: () => ipcRenderer.invoke('fps:stop'),
+  getFpsSessions: () => ipcRenderer.invoke('fps:getSessions'),
+  clearFpsSessions: () => ipcRenderer.invoke('fps:clearSessions'),
+  getFpsTests: () => ipcRenderer.invoke('fps:getTests'),
+  onFpsTestsChange: (cb: (tests: FpsTest[]) => void) => subscribeIpc<FpsTest[]>('fps:tests', cb),
+  createFpsTest: (test) => ipcRenderer.invoke('fps:createTest', test),
+  deleteFpsTest: (id: string) => ipcRenderer.invoke('fps:deleteTest', id),
+  armFpsTest: (arm) => ipcRenderer.invoke('fps:armTest', arm),
 
   // Overlay (Alt+I)
   getOverlayConfig: () => ipcRenderer.invoke('overlay:getConfig'),
