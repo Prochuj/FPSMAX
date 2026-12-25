@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { Download, Minus, Plus, Search, ShieldAlert, X } from 'lucide-react';
+import { Download, Search, ShieldAlert } from 'lucide-react';
 import { cn } from '../lib/format';
 import { useUpdateState } from '../lib/use-update-state';
 
@@ -13,10 +13,28 @@ export interface TitlebarProps {
   onOpenPalette?: () => void;
 }
 
-const CONTROL_DOT =
-  'flex h-4 w-4 items-center justify-center rounded-full text-black/70 [&>svg]:opacity-0 group-hover/controls:[&>svg]:opacity-100 group-focus-within/controls:[&>svg]:opacity-100';
-const CONTROL_BUTTON =
-  'flex h-8 w-8 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]';
+const CONTROL =
+  'group/control flex h-8 w-10 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]';
+const CONTROL_ACCENT = 'hover:bg-[rgba(var(--accent-rgb),0.28)] hover:text-[var(--text-primary)]';
+const GLYPH_PART = 'transition-transform duration-200 ease-[var(--ease-out)]';
+
+/** Window glyphs drawn like parts of a crosshair, on a 16x16 grid. */
+function Glyph({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={cn('h-4 w-4 overflow-visible', className)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
 
 export const Titlebar = memo(function Titlebar({
   isAdmin,
@@ -67,27 +85,44 @@ export const Titlebar = memo(function Titlebar({
             <span>Zaktualizuj do {update.version}</span>
           </button>
         )}
-        <div className="app-no-drag group/controls -mr-2 flex items-center">
-          <button type="button" onClick={onMinimize} aria-label="Minimalizuj" title="Minimalizuj" className={CONTROL_BUTTON}>
-            <span className={cn(CONTROL_DOT, 'bg-[#fdbc40]')}>
-              <Minus className="h-3 w-3" strokeWidth={3} />
-            </span>
+        <div className="app-no-drag flex items-center gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-white/[0.06] p-[3px]">
+          <button type="button" onClick={onMinimize} aria-label="Minimalizuj" title="Minimalizuj" className={cn(CONTROL, CONTROL_ACCENT)}>
+            <Glyph>
+              <path d="M4.5 4.5L8 8L11.5 4.5" className={cn(GLYPH_PART, 'group-hover/control:translate-y-[1.5px]')} />
+              <path d="M3.5 12.5H12.5" />
+            </Glyph>
           </button>
           <button
             type="button"
             onClick={onMaximize}
             aria-label={isMaximized ? 'Przywróć okno' : 'Maksymalizuj'}
             title={isMaximized ? 'Przywróć okno' : 'Maksymalizuj'}
-            className={CONTROL_BUTTON}
+            className={cn(CONTROL, CONTROL_ACCENT)}
           >
-            <span className={cn(CONTROL_DOT, 'bg-[#4ade80]')}>
-              {isMaximized ? <Minus className="h-3 w-3 rotate-45" strokeWidth={3} /> : <Plus className="h-3 w-3" strokeWidth={3} />}
-            </span>
+            {isMaximized ? (
+              <Glyph>
+                <path d="M9.5 2.5V6.5H13.5" className={cn(GLYPH_PART, 'group-hover/control:-translate-x-px group-hover/control:translate-y-px')} />
+                <path d="M6.5 13.5V9.5H2.5" className={cn(GLYPH_PART, 'group-hover/control:-translate-y-px group-hover/control:translate-x-px')} />
+              </Glyph>
+            ) : (
+              <Glyph>
+                <path d="M9 3H11.5A1.5 1.5 0 0 1 13 4.5V7" className={cn(GLYPH_PART, 'group-hover/control:-translate-y-px group-hover/control:translate-x-px')} />
+                <path d="M7 13H4.5A1.5 1.5 0 0 1 3 11.5V9" className={cn(GLYPH_PART, 'group-hover/control:-translate-x-px group-hover/control:translate-y-px')} />
+                <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+              </Glyph>
+            )}
           </button>
-          <button type="button" onClick={onClose} aria-label="Zamknij" title="Zamknij" className={CONTROL_BUTTON}>
-            <span className={cn(CONTROL_DOT, 'bg-[#ff6159]')}>
-              <X className="h-3 w-3" strokeWidth={3} />
-            </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Zamknij"
+            title="Zamknij"
+            className={cn(CONTROL, 'hover:bg-rose-500/80 hover:text-white')}
+          >
+            <Glyph className={cn(GLYPH_PART, 'group-hover/control:rotate-90')}>
+              <path d="M3.5 3.5L6.3 6.3M9.7 9.7L12.5 12.5M12.5 3.5L9.7 6.3M6.3 9.7L3.5 12.5" />
+              <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+            </Glyph>
           </button>
         </div>
       </div>
