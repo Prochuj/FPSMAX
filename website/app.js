@@ -15,7 +15,7 @@ const onSeen = (el, fn) => {
 };
 
 // shards flying out of a point of an svg
-const burst = (svg, x, y, { n = 16, far = 90, w = 14, h = 4, colour = '#0a0c12' } = {}) => {
+const burst = (svg, x, y, { n = 16, far = 90, w = 14, h = 4, colour = '#8db0ff' } = {}) => {
   if (still) return;
   for (let i = 0; i < n; i++) {
     const a = 360 / n * i + Math.random() * 14, d = far * (.6 + Math.random() * .6);
@@ -33,12 +33,23 @@ const burst = (svg, x, y, { n = 16, far = 90, w = 14, h = 4, colour = '#0a0c12' 
 
 // Current section in the nav
 (() => {
-  const links = [...document.querySelectorAll('.nav__link')];
+  const links = [...document.querySelectorAll('.nav__link')], hi = document.querySelector('.nav__hi');
+  // the lit pill slides under the current link
+  const slide = () => {
+    const a = links.find(l => l.hasAttribute('aria-current')), p = hi.parentElement.getBoundingClientRect(), r = a?.getBoundingClientRect();
+    hi.style.opacity = a ? 1 : 0;
+    if (!a) return;
+    hi.style.width = `${r.width}px`;
+    hi.style.transform = `translateX(${r.left - p.left}px)`;
+  };
   const io = new IntersectionObserver(es => es.forEach(e => {
     if (!e.isIntersecting) return;
     links.forEach(l => l.hash === '#' + e.target.id ? l.setAttribute('aria-current', 'true') : l.removeAttribute('aria-current'));
+    slide();
   }), { rootMargin: '-50% 0px' });
   document.querySelectorAll('main > section').forEach(s => io.observe(s));
+  addEventListener('resize', slide);
+  document.fonts?.ready.then(slide);
 })();
 
 // What to do with the file that is now downloading
@@ -55,33 +66,51 @@ const burst = (svg, x, y, { n = 16, far = 90, w = 14, h = 4, colour = '#0a0c12' 
 
 // Quick Boost demo: same four steps as the app
 (() => {
-  const li = [...$('steps').children], btn = $('b-go'), box = $('boost-v'), svg = box.firstElementChild;
+  const li = [...$('steps').children], btn = $('b-go'), box = $('boost-v'), svg = box.firstElementChild, dkI = $('dk').querySelectorAll('.dk__i');
   const show = n => {
     li.forEach((x, i) => x.classList.toggle('on', i < n));
     $('b-p').style.strokeDashoffset = 100 - n * 25;
+    dkI.forEach((x, i) => x.classList.toggle('on', i < n));
+  };
+  // the app's dock: its lightning starts the demo, a second click turns it off
+  const state = (title, sub, on) => {
+    $('dk-t').textContent = title;
+    $('dk-s').textContent = sub;
+    document.body.toggleAttribute('data-boost', on);
+    $('dk-go').setAttribute('aria-pressed', on);
   };
   let busy = false;
   const go = () => {
     if (busy) return;
     let n = 0;
-    busy = btn.disabled = true;
+    busy = btn.disabled = $('dk-go').disabled = true;
     box.classList.add('run');
+    $('dk').classList.add('run');
+    state('Włączam Boost', 'To chwilę potrwa', false);
     show(0);
     $('b-s').textContent = 'Boost w toku…';
     const t = setInterval(() => {
       show(++n);
-      burst(svg, 260, 290, { n: 10, far: 230, w: 26, h: 5 });
+      burst(svg, 260, 260, { n: 10, far: 230, w: 26, h: 5 });
       if (n < 4) return;
       clearInterval(t);
-      busy = btn.disabled = false;
+      busy = btn.disabled = $('dk-go').disabled = false;
       box.classList.remove('run');
-      burst(svg, 260, 290, { n: 40, far: 420, w: 54, h: 9 });
+      $('dk').classList.remove('run');
+      state('Boost włączony', 'Kliknij, aby wyłączyć', true);
+      burst(svg, 260, 260, { n: 40, far: 420, w: 54, h: 9 });
       if (!still) $('bolt').animate([{ scale: 1 }, { scale: 1.35, offset: .3 }, { scale: 1 }], { duration: 600, easing: OUT });
       btn.textContent = 'Pokaż jeszcze raz';
       $('b-s').textContent = 'Gotowe. Możesz wejść do gry.';
     }, 700);
   };
   btn.addEventListener('click', go);
+  $('dk-go').addEventListener('click', () => {
+    if (!document.body.hasAttribute('data-boost')) return go();
+    show(0);
+    state('Boost wyłączony', 'Kliknij błyskawicę', false);
+    $('b-s').textContent = 'To pokaz. Nic nie zmieni w komputerze.';
+  });
   box.addEventListener('click', go);
   onSeen(box, go);
   if (still) return;
@@ -130,7 +159,7 @@ document.querySelectorAll('.mode').forEach(m => {
 
 // Memory map: --a is the cell before the game starts, --b after; the pointer sweeps background cells away
 (() => {
-  const box = $('mem'), btn = $('m-go'), svg = $('m-s'), GAME = '#5b8cff', BG = '#3c4763', FREE = '#171c28';
+  const box = $('mem'), btn = $('m-go'), svg = $('m-s'), GAME = '#5b8cff', BG = '#4a5a86', FREE = '#18233f';
   let h = '', swept = 0;
   for (let x = 0; x < 32; x++) for (let y = 0; y < 11; y++) {
     const r = (x * 73 + y * 151 + x * y * 37) % 100;
