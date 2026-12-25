@@ -1,0 +1,189 @@
+//! FPSMAX engine: one long-lived helper that replaces repeated PowerShell, tasklist and nvidia-smi runs.
+//!
+//! Protocol: JSON lines. stdin `{"id":1,"cmd":"processes",...}`, stdout `{"id":1,"ok":true,"data":...}`,
+//! plus unsolicited `{"event":...}` lines. When stdin closes the app is gone, so everything is undone.
+#![windows_subsystem = "windows"] // no console window when started by the app
+
+mod cpu;
+mod display;
+mod fps;
+mod gpu;
+mod overlay;
+mod process;
+mod stats;
+
+use process::Proc;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex, mpsc::Sender};
+use std::time::Duration;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::core::{s, w};
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum Cmd {
+    Info,
+    Processes,
+    Windows,
+    Displays,
+    Gpu,
+    /// Priority and preferred cores for one process.
+    Tune { pid: u32, priority: Option<String>, cores: Option<String> },
+    Trim { skip: u32, protected: Vec<String> },
+    Suspend { targets: Vec<Proc> },
+    Resume { targets: Vec<Proc> },
+    Timer { on: bool },
+    FpsStart { pid: u32 },
+    FpsStop,
+    Capture { seconds: f64 },
+    Overlay { config: overlay::Config },
+    OverlayRows { rows: Vec<overlay::Row> },
+}
+
+#[derive(Default)]
+struct Engine {
+    suspended: Mutex<Vec<Proc>>,
+    sensors: Mutex<Option<gpu::Sensors>>,
+    monitor: Mutex<Option<fps::Monitor>>,
+    overlay: Mutex<Option<Sender<overlay::Msg>>>,
+}
+
+pub fn event(v: Value) {
+    // A closed pipe means the app is gone; the stdin loop handles that
+    let _ = writeln!(std::io::stdout().lock(), "{v}");
+}
+
+/// Returns the resolution Windows granted, in ms.
+fn timer(on: bool) -> Result<f64, String> {
+    type Set = unsafe extern "system" fn(u32, u8, *mut u32) -> i32;
+    unsafe {
+        let ntdll: HMODULE = GetModuleHandleW(w!("ntdll.dll")).map_err(|e| e.message().to_string())?;
+        let f = GetProcAddress(ntdll, s!("NtSetTimerResolution")).ok_or("NtSetTimerResolution")?;
+        let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f);
+        let mut current = 0;
+        let status = set(5000, on as u8, &mut current);
+        if on && status < 0 { Err(format!("NTSTATUS {status:#x}")) } else { Ok(current as f64 / 10_000.0) }
+    }
+}
+
+impl Engine {
+    fn show(&self, m: overlay::Msg) {
+        if let Some(tx) = self.overlay.lock().unwrap().as_ref() {
+            let _ = tx.send(m);
+        }
+    }
+
+    fn stop_fps(&self) -> Option<stats::Summary> {
+        let monitor = self.monitor.lock().unwrap().take()?;
+        self.show(overlay::Msg::NoFps);
+        monitor.stop()
+    }
+
+    fn resume(&self, targets: &[Proc]) -> Value {
+        let (resumed, failed) = process::resume(targets);
+        self.suspended.lock().unwrap().retain(|p| !targets.contains(p) || failed.contains(p));
+        json!({ "resumed": resumed, "failed": failed })
+    }
+
+    fn run(self: &Arc<Self>, cmd: Cmd) -> Result<Value, String> {
+        Ok(match cmd {
+            Cmd::Info => {
+                let cpus = cpu::topology();
+                json!({
+                    "threads": cpus.len(),
+                    "hybrid": !cpus.is_empty() && cpu::is_hybrid(&cpus),
+                    "performanceThreads": cpu::select(&cpus, "performance-cores").len(),
+                })
+            }
+            Cmd::Processes => json!(process::list()),
+            Cmd::Windows => json!(process::windows()),
+            Cmd::Displays => json!(display::list()),
+            Cmd::Gpu => json!(self.sensors.lock().unwrap().get_or_insert_with(gpu::Sensors::open).read()),
+            Cmd::Tune { pid, priority, cores } => {
+                let priority = priority.map(|p| process::set_priority(pid, &p));
+                let cores = cores.map(|profile| {
+                    let ids = cpu::select(&cpu::topology(), &profile);
+                    process::set_cpu_sets(pid, &ids).map(|_| ids.len())
+                });
+                json!({
+                    "priority": matches!(priority, Some(Ok(_))),
+                    "cores": cores.as_ref().and_then(|c| c.as_ref().ok()),
+                    "error": priority.and_then(Result::err).or(cores.and_then(Result::err)),
+                })
+            }
+            Cmd::Trim { skip, protected } => json!(process::trim(skip, &protected)),
+            Cmd::Suspend { targets } => {
+                let done = process::suspend(&targets);
+                self.suspended.lock().unwrap().extend(done.iter().cloned());
+                json!(done)
+            }
+            Cmd::Resume { targets } => self.resume(&targets),
+            Cmd::Timer { on } => json!(timer(on)?),
+            Cmd::FpsStart { pid } => {
+                self.stop_fps();
+                let me = Arc::downgrade(self);
+                let monitor = fps::Monitor::start(pid, move |live| {
+                    if let Some(me) = me.upgrade() {
+                        me.show(overlay::Msg::Fps { fps: live.fps, low1: live.low1_fps, graph: live.graph.clone() });
+                    }
+                    let mut v = json!(live);
+                    v["event"] = json!("fps");
+                    event(v);
+                })?;
+                *self.monitor.lock().unwrap() = Some(monitor);
+                Value::Null
+            }
+            Cmd::FpsStop => json!(self.stop_fps()),
+            Cmd::Capture { seconds } => {
+                let pid = {
+                    let m = self.monitor.lock().unwrap();
+                    let m = m.as_ref().ok_or("Pomiar FPS nie działa.")?;
+                    m.begin_capture();
+                    m.pid
+                };
+                std::thread::sleep(Duration::from_secs_f64(seconds.clamp(1.0, 600.0)));
+                let m = self.monitor.lock().unwrap();
+                let m = m.as_ref().filter(|m| m.pid == pid).ok_or("Gra została zamknięta w trakcie pomiaru.")?;
+                json!(m.end_capture().ok_or("Gra nie wyświetliła ani jednej klatki.")?)
+            }
+            Cmd::Overlay { config } => {
+                self.overlay.lock().unwrap().get_or_insert_with(overlay::spawn);
+                self.show(overlay::Msg::Config(config));
+                Value::Null
+            }
+            Cmd::OverlayRows { rows } => {
+                self.show(overlay::Msg::Rows(rows));
+                Value::Null
+            }
+        })
+    }
+}
+
+fn main() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let engine = Arc::new(Engine::default());
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(raw) = serde_json::from_str::<Value>(&line) else { continue };
+        let id = raw["id"].clone();
+        let engine = engine.clone();
+        let work = move || {
+            let result = serde_json::from_value::<Cmd>(raw).map_err(|e| e.to_string()).and_then(|c| engine.run(c));
+            event(match result {
+                Ok(data) => json!({ "id": id, "ok": true, "data": data }),
+                Err(error) => json!({ "id": id, "ok": false, "error": error }),
+            });
+        };
+        // A capture lasts minutes and must not hold up the rest
+        std::thread::spawn(work);
+    }
+    // The app closed or crashed: leave nothing frozen and no trace session behind
+    let frozen = engine.suspended.lock().unwrap().clone();
+    process::resume(&frozen);
+    engine.stop_fps();
+}
