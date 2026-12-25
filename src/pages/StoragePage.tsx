@@ -1732,15 +1732,26 @@ export function StoragePage(props: StoragePageProps) {
                         key={prog.id}
                         className="hover:bg-white/[0.02] transition-colors"
                       >
-                        <td className="py-3.5 px-5 max-w-[340px]">
-                          <div className="font-medium text-[var(--text-primary)] truncate" title={prog.name}>
-                            {prog.name}
-                          </div>
-                          {prog.publisher && (
-                            <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">
-                              {prog.publisher}
+                        <td className="w-full max-w-0 py-3.5 px-5">
+                          <div className="flex items-center gap-3">
+                            {prog.icon ? (
+                              <img src={prog.icon} alt="" className="h-8 w-8 shrink-0 object-contain" />
+                            ) : (
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-[var(--text-muted)]">
+                                <Package className="h-4 w-4" />
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-medium text-[var(--text-primary)] truncate" title={prog.name}>
+                                {prog.name}
+                              </div>
+                              {prog.publisher && (
+                                <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                                  {prog.publisher}
+                                </div>
+                              )}
                             </div>
-                          )}
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 font-mono text-sm text-[var(--text-secondary)] whitespace-nowrap">
                           {prog.version || '—'}

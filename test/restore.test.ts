@@ -11,7 +11,7 @@ import { engine } from '../electron/services/engine';
 import { initGameBooster } from '../electron/services/game-booster';
 import { getQuickBoostState, invalidateTweaksCache, revertQuickBoost, runQuickBoost } from '../electron/services/gaming-tweaks';
 import { getStartupItems } from '../electron/services/startup-processes';
-import { scanProgramLeftovers } from '../electron/services/uninstaller';
+import { findMainExe, parseIconRef, scanProgramLeftovers } from '../electron/services/uninstaller';
 import { GAMING_TWEAKS, MANAGED_SERVICES_CATALOG, TELEMETRY_TASKS_CATALOG } from '../src/shared/tweaks-catalog';
 import type { BackupEntry } from '../src/shared/types';
 
@@ -200,4 +200,21 @@ test('leftovers match the whole program name only', async () => {
   }
   const found = (await scanProgramLeftovers('VLC media player')).map((l) => path.basename(l.path));
   assert.deepEqual(found, ['VLC media player']);
+});
+
+test('icon references from the registry are understood', () => {
+  assert.deepEqual(parseIconRef('"C:\\A, B\\a.exe",-101'), ['C:\\A, B\\a.exe', -101]);
+  assert.deepEqual(parseIconRef('C:\\A\\a.ico'), ['C:\\A\\a.ico', 0]);
+  assert.deepEqual(parseIconRef(''), ['', 0]);
+});
+
+test('icon fallback picks the exe named like the program, not its uninstaller', () => {
+  const installLocation = path.join(sandbox, 'LOCALAPPDATA', 'Foo');
+  fs.mkdirSync(installLocation);
+  for (const f of ['unins000.exe', 'crashpad.exe', 'FooPlayer.exe', 'tool.exe', 'foo.dll']) fs.writeFileSync(path.join(installLocation, f), '');
+  assert.equal(findMainExe({ name: 'Foo Player 3.1', installLocation }), path.join(installLocation, 'FooPlayer.exe'));
+  assert.equal(findMainExe({ name: 'Other', installLocation }), '');
+  fs.rmSync(path.join(installLocation, 'tool.exe'));
+  assert.equal(findMainExe({ name: 'Other', installLocation }), path.join(installLocation, 'FooPlayer.exe'), 'the only one left');
+  assert.equal(findMainExe({ name: 'Foo Player', installLocation: '' }), '');
 });

@@ -8,6 +8,7 @@ mod cpu;
 mod display;
 mod fps;
 mod gpu;
+mod icon;
 mod overlay;
 mod process;
 mod stats;
@@ -30,6 +31,7 @@ enum Cmd {
     Processes,
     Windows,
     Displays,
+    Icons { files: Vec<(String, i32)> },
     Gpu,
     /// Priority and preferred cores for one process.
     Tune { pid: u32, priority: Option<String>, cores: Option<String> },
@@ -102,6 +104,10 @@ impl Engine {
             Cmd::Processes => json!(process::list()),
             Cmd::Windows => json!(process::windows()),
             Cmd::Displays => json!(display::list()),
+            Cmd::Icons { files } => {
+                let hex = |b: Vec<u8>| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+                json!(files.iter().map(|(path, index)| icon::read(path, *index).map(hex)).collect::<Vec<_>>())
+            }
             Cmd::Gpu => json!(self.sensors.lock().unwrap().get_or_insert_with(gpu::Sensors::open).read()),
             Cmd::Tune { pid, priority, cores } => {
                 let priority = priority.map(|p| process::set_priority(pid, &p));

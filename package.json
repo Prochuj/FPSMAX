@@ -1,6 +1,6 @@
 {
   "name": "fpsmax",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "FPSMAX — Optymalizator Windows dla graczy, dysku, sieci i pamięci RAM",
   "main": "dist-electron/main.cjs",
   "author": "FPSMAX",

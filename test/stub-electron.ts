@@ -11,5 +11,6 @@ for (const name of ['APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'SY
 
 export const app = { getPath: () => path.join(sandbox, 'APPDATA'), on() {}, isPackaged: true };
 export const shell = {};
+export const nativeImage = {};
 export const dialog = {};
 export const screen = {};

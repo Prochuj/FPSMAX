@@ -562,6 +562,8 @@ export interface InstalledProgram {
   installLocation: string;
   uninstallString: string;
   quietUninstallString?: string;
+  /** Data URL. */
+  icon?: string;
   source: 'registry-64' | 'registry-32' | 'registry-user' | 'steam' | 'epic';
 }
 

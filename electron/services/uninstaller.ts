@@ -1,4 +1,4 @@
-import { shell } from 'electron';
+import { nativeImage, shell } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -11,6 +11,7 @@ import type {
   ProgramLeftover,
 } from '../../src/shared/types';
 import { addActionLog } from './backup-manager';
+import { engine } from './engine';
 
 const execFileAsync = promisify(execFile);
 
@@ -78,6 +79,46 @@ export async function getInstalledPrograms(): Promise<InstalledProgram[]> {
   return list.map((p) => ({ ...p }));
 }
 
+/** Registry form: "C:\\App\\app.exe",-101 */
+export function parseIconRef(ref: string): [path: string, index: number] {
+  const [, file, index] = /^(.*?)(?:,\s*(-?\d+))?\s*$/.exec(ref)!;
+  return [file.replace(/"/g, '').trim(), Number(index ?? 0)];
+}
+
+/** For programs that register no icon: the exe in their folder that is named like them, or the only one there. */
+export function findMainExe({ name, installLocation }: Pick<InstalledProgram, 'name' | 'installLocation'>): string {
+  const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const wanted = plain(name);
+  const dir = installLocation.replace(/"/g, '');
+  if (!path.isAbsolute(dir)) return '';
+  try {
+    const exes = fs
+      .readdirSync(dir)
+      .filter((f) => /\.exe$/i.test(f) && !/unins|setup|crash|redist|helper|update/i.test(f))
+      .map((f) => ({ f, base: plain(f.slice(0, -4)) }));
+    const named = exes
+      .filter(({ base }) => base.length > 2 && (wanted.includes(base) || base.includes(wanted)))
+      .sort((x, y) => y.base.length - x.base.length)[0];
+    const match = named ?? (exes.length === 1 ? exes[0] : undefined);
+    return match ? path.join(dir, match.f) : '';
+  } catch {
+    return '';
+  }
+}
+
+const ICON_SIZE = 48;
+
+async function readIcons(files: [path: string, index: number][]): Promise<(string | undefined)[]> {
+  const icons = await engine.call<(string | null)[]>('icons', { files }).catch(() => []);
+  return files.map((_, i) => {
+    const hex = icons[i];
+    if (!hex) return undefined;
+    return nativeImage
+      .createFromBitmap(Buffer.from(hex, 'hex'), { width: ICON_SIZE, height: ICON_SIZE })
+      .toDataURL();
+  });
+}
+
 async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
   const script = `
     $sources = @(
@@ -100,7 +141,18 @@ async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
         $sizeKb = 0
         try { if ($null -ne $it.EstimatedSize) { $sizeKb = [int]$it.EstimatedSize } } catch {}
 
+        $icon = [Environment]::ExpandEnvironmentVariables([string]$it.DisplayIcon)
+        if (-not $icon -and $it.PSChildName -match '^\\{[0-9A-Fa-f-]{36}\\}$') {
+          # Windows Installer keeps the icon under the product code with its digits reordered
+          $hex = $it.PSChildName -replace '[{}-]', ''
+          $packed = -join (7,6,5,4,3,2,1,0,11,10,9,8,15,14,13,12,17,16,19,18,21,20,23,22,25,24,27,26,29,28,31,30 | ForEach-Object { $hex[$_] })
+          foreach ($root in 'HKLM:\\SOFTWARE\\Classes', 'HKCU:\\SOFTWARE\\Microsoft') {
+            if (-not $icon) { $icon = [string](Get-ItemProperty "$root\\Installer\\Products\\$packed" -ErrorAction SilentlyContinue).ProductIcon }
+          }
+        }
+
         $list.Add([PSCustomObject]@{
+          iconPath = $icon
           id = "$($s.Source):$($it.PSChildName)"
           name = $name.Trim()
           publisher = ([string]$it.Publisher).Trim()
@@ -124,6 +176,7 @@ async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
     const raw = JSON.parse(res.stdout) as unknown;
     const arr = Array.isArray(raw) ? raw : [raw];
     const dedup = new Map<string, InstalledProgram>();
+    const iconPaths = new Map<InstalledProgram, string>();
 
     for (const item of arr) {
       if (!item || typeof item !== 'object') continue;
@@ -151,6 +204,8 @@ async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
         source,
       };
 
+      iconPaths.set(program, String(rec.iconPath ?? ''));
+
       const dedupKey = `${name.toLowerCase()}::${version.toLowerCase()}`;
       const existing = dedup.get(dedupKey);
       if (
@@ -164,6 +219,12 @@ async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
     cachedPrograms = Array.from(dedup.values()).sort((a, b) =>
       a.name.localeCompare(b.name, 'pl', { sensitivity: 'base' })
     );
+    const registered = await readIcons(cachedPrograms.map((p) => parseIconRef(iconPaths.get(p) ?? '')));
+    const missing = cachedPrograms.filter((_, i) => !registered[i]);
+    const found = await readIcons(missing.map((p) => [findMainExe(p), 0]));
+    cachedPrograms.forEach((p, i) => {
+      p.icon = registered[i] ?? found[missing.indexOf(p)];
+    });
     cachedProgramsAt = Date.now();
     return cachedPrograms;
   } catch {
