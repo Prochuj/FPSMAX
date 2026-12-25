@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useRef } from 'react';
 import {
   Activity,
   ChevronLeft,
@@ -13,6 +13,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { cn } from '../lib/format';
+import { useActiveRect } from '../lib/use-active-rect';
 import { BrandMark, BrandWordmark } from './BrandMark';
 
 export type NavSectionId =
@@ -76,6 +77,8 @@ export const Sidebar = memo(function Sidebar({
   collapsed,
   onToggleCollapse,
 }: SidebarProps) {
+  const navRef = useRef<HTMLElement>(null);
+  const highlight = useActiveRect(navRef, [active, collapsed]);
   const renderItem = (item: NavItem) => {
     const Icon = item.icon;
     const isActive = active === item.id;
@@ -85,21 +88,22 @@ export const Sidebar = memo(function Sidebar({
         type="button"
         onClick={() => onSelect(item.id)}
         title={`${item.label} (Ctrl+${NAV_ORDER.indexOf(item.id) + 1})`}
+        data-active={isActive}
         aria-current={isActive ? 'page' : undefined}
         className={cn(
-          'group flex items-center gap-3 h-9 rounded-xl border px-3 text-left transition-colors duration-150 ease-out',
+          'group flex items-center gap-3 h-9 rounded-lg px-3 text-left transition-colors duration-150 ease-out',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]',
           collapsed && 'justify-center px-0',
           isActive
-            ? 'border-[var(--border-strong)] bg-white/[0.13] text-[var(--text-primary)]'
-            : 'border-transparent text-[var(--text-secondary)] hover:bg-white/[0.07] hover:text-[var(--text-primary)]'
+            ? 'text-[var(--text-primary)]'
+            : 'text-[var(--text-secondary)] hover:bg-white/[0.07] hover:text-[var(--text-primary)]'
         )}
       >
         <Icon
           className={cn(
             'h-[18px] w-[18px] shrink-0 transition-colors duration-150',
             isActive
-              ? 'text-[var(--accent)]'
+              ? 'text-[var(--accent-soft)]'
               : 'text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]'
           )}
         />
@@ -113,7 +117,7 @@ export const Sidebar = memo(function Sidebar({
   return (
     <aside
       className={cn(
-        'glass mb-[var(--dock-space)] ml-3 flex shrink-0 flex-col rounded-[28px] py-3 transition-[width] duration-200 ease-out',
+        'glass mb-[var(--dock-space)] ml-3 flex shrink-0 flex-col rounded-2xl py-3 transition-[width] duration-200 ease-out',
         collapsed ? 'w-[68px] px-2.5' : 'w-[224px] px-3'
       )}
     >
@@ -135,7 +139,16 @@ export const Sidebar = memo(function Sidebar({
         </button>
       </div>
 
-      <nav aria-label="Nawigacja główna" className="flex min-h-0 flex-1 flex-col">
+      <nav ref={navRef} aria-label="Nawigacja główna" className="relative isolate flex min-h-0 flex-1 flex-col">
+        {highlight && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 -z-10 overflow-hidden rounded-lg border border-[rgba(var(--accent-rgb),0.4)] bg-gradient-to-r from-[rgba(var(--accent-rgb),0.42)] to-[rgba(var(--accent-rgb),0.08)] transition-transform duration-[260ms] ease-[var(--ease-in-out)]"
+            style={{ height: highlight.height, transform: `translateY(${highlight.top}px)` }}
+          >
+            <span className="absolute -left-1 inset-y-0 w-2.5 -skew-x-[15.6deg] bg-[var(--accent)]" />
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {NAV_GROUPS.map((group, idx) => (
             <div key={group.label ?? idx} className="flex flex-col gap-0.5">

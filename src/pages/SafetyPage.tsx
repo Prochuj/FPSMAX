@@ -392,7 +392,7 @@ export function SafetyPage(props: ModulePageProps) {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="animate-view-enter space-y-6">
       {/* Clean Borderless Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -942,7 +942,7 @@ export function SafetyPage(props: ModulePageProps) {
                 type="button"
                 onClick={() => setLogStatusFilter(chip.id)}
                 className={cn(
-                  'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
+                  'rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors',
                   logStatusFilter === chip.id
                     ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                     : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

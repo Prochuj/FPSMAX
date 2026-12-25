@@ -106,12 +106,12 @@ const DashboardHealthGauge = memo(function DashboardHealthGauge({
     <div className="flex flex-col items-center gap-2.5 lg:pr-2">
       <RingGauge
         value={score}
-        size={136}
-        strokeWidth={9}
+        size={152}
+        strokeWidth={13}
         label={telemetry || auditScore !== undefined ? `${Math.round(score)}` : '–'}
         sublabel="na 100"
       />
-      <span className="text-sm font-medium text-[var(--text-secondary)]">
+      <span className="-mt-6 text-sm font-medium text-[var(--text-secondary)]">
         Kondycja systemu
       </span>
     </div>
@@ -165,7 +165,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           <Cpu className="h-4 w-4 text-[var(--text-secondary)]" />
           CPU
         </div>
-        <div className="font-mono-nums text-[28px] font-medium tracking-[-0.02em] leading-none text-[var(--text-primary)]">
+        <div className="font-display text-[32px] font-bold leading-none text-[var(--text-primary)]">
           {telemetry ? `${Math.round(telemetry.cpuPercent)}%` : '--'}
         </div>
         <div className="truncate text-[13.5px] text-[var(--text-muted)]">
@@ -183,7 +183,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           <MemoryStick className="h-4 w-4 text-[var(--text-secondary)]" />
           RAM
         </div>
-        <div className="font-mono-nums text-[28px] font-medium tracking-[-0.02em] leading-none text-[var(--text-primary)]">
+        <div className="font-display text-[32px] font-bold leading-none text-[var(--text-primary)]">
           {telemetry ? `${Math.round(telemetry.ramPercent)}%` : '--'}
         </div>
         <div className="truncate text-[13.5px] text-[var(--text-muted)]">
@@ -201,7 +201,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           <Flame className="h-4 w-4 text-[var(--text-secondary)]" />
           GPU
         </div>
-        <div className="font-mono-nums text-[28px] font-medium tracking-[-0.02em] leading-none text-[var(--text-primary)]">
+        <div className="font-display text-[32px] font-bold leading-none text-[var(--text-primary)]">
           {gpuPrimaryValue}
         </div>
         <div
@@ -224,7 +224,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
         </div>
         <div
           className={cn(
-            'font-mono-nums text-[28px] font-medium tracking-[-0.02em] leading-none',
+            'font-display text-[32px] font-bold leading-none',
             telemetry?.pingMs == null
               ? 'text-[var(--text-primary)]'
               : telemetry.pingMs <= 35
@@ -745,7 +745,7 @@ export function DashboardPage({
                   </Button>
 
                   {/* Clean 3-option segmented profile switcher */}
-                  <div className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                  <div className="inline-flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
                     {PROFILE_OPTIONS.map((prof) => {
                       const isActive = activeProfile === prof.id;
                       const isBusy = switchingProfile === prof.id;
@@ -756,7 +756,7 @@ export function DashboardPage({
                           disabled={switchingProfile !== null}
                           onClick={() => handleApplyProfile(prof.id)}
                           className={cn(
-                            'rounded-full px-4 py-2 text-sm font-medium transition-colors duration-150',
+                            'rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-150',
                             isActive
                               ? 'bg-white/[0.16] text-[var(--text-primary)]'
                               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

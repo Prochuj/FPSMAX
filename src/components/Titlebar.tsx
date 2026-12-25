@@ -48,7 +48,7 @@ export const Titlebar = memo(function Titlebar({
         type="button"
         onClick={onOpenPalette}
         title="Otwórz szybkie wyszukiwanie (Ctrl+K)"
-        className="app-no-drag flex h-10 w-full items-center gap-3 rounded-full border border-[var(--border-strong)] bg-black/25 px-4 text-sm text-[var(--text-secondary)] transition-colors duration-150 hover:bg-black/35 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]"
+        className="app-no-drag flex h-10 w-full items-center gap-3 rounded-xl border border-[var(--border-strong)] bg-black/25 px-4 text-sm text-[var(--text-secondary)] transition-colors duration-150 hover:bg-black/35 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]"
       >
         <Search className="h-4 w-4 shrink-0" />
         <span className="flex-1 truncate text-left">Szukaj funkcji, optymalizacji lub motywu</span>
@@ -61,7 +61,7 @@ export const Titlebar = memo(function Titlebar({
             type="button"
             onClick={() => void window.fpsmax.installUpdate()}
             title={`Zamknij, zainstaluj wersję ${update.version} i uruchom ponownie`}
-            className="app-no-drag lit inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-[filter] duration-150 hover:brightness-110"
+            className="app-no-drag slab mr-2 inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-semibold"
           >
             <Download className="h-4 w-4" />
             <span>Zaktualizuj do {update.version}</span>

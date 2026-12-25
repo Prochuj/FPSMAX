@@ -820,7 +820,7 @@ export function StoragePage(props: StoragePageProps) {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="animate-view-enter space-y-6">
       {/* Clean Borderless Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -1073,7 +1073,7 @@ export function StoragePage(props: StoragePageProps) {
                   type="button"
                   onClick={() => setSelectedJunkIds(dailyPresetIds)}
                   className={cn(
-                    'inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition-colors',
+                    'inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors',
                     activePreset === 'daily'
                       ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:text-[var(--text-primary)]'
@@ -1086,7 +1086,7 @@ export function StoragePage(props: StoragePageProps) {
                   type="button"
                   onClick={() => setSelectedJunkIds(gamingPresetIds)}
                   className={cn(
-                    'inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition-colors',
+                    'inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors',
                     activePreset === 'gaming'
                       ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:text-[var(--text-primary)]'
@@ -1333,7 +1333,7 @@ export function StoragePage(props: StoragePageProps) {
                       type="button"
                       onClick={() => setMinSizeMb(mb)}
                       className={cn(
-                        'rounded-full border px-3.5 py-1.5 font-mono text-sm tabular-nums transition-colors',
+                        'rounded-lg border px-3.5 py-1.5 font-mono text-sm tabular-nums transition-colors',
                         minSizeMb === mb
                           ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                           : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1878,7 +1878,7 @@ export function StoragePage(props: StoragePageProps) {
                   type="button"
                   onClick={() => setWingetCategory(cat.id)}
                   className={cn(
-                    'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
+                    'rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors',
                     wingetCategory === cat.id
                       ? 'border-[rgba(var(--accent-rgb),0.55)] bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)]'
                       : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

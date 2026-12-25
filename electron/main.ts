@@ -237,6 +237,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: true,
   startWithWindows: false,
   startupAnimation: true,
+  animations: true,
   autoStartBoost: false,
   sidebarCollapsed: false,
   language: 'pl',
@@ -505,7 +506,7 @@ function getSharedWebPreferences(preloadPath: string): Electron.WebPreferences {
 }
 
 function refreshOverlay(): void {
-  syncOverlay(overlayConfig, THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#C4B0FF');
+  syncOverlay(overlayConfig, THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF');
 }
 
 function setOverlayVisible(visible: boolean): OverlayConfig {
@@ -575,7 +576,7 @@ async function showWithSplash(win: BrowserWindow): Promise<void> {
   appReady.catch(() => undefined);
 
   try {
-    const accent = THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#C4B0FF';
+    const accent = THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF';
     const devServerUrl = process.env.VITE_DEV_SERVER_URL;
     await within(
       4000,
@@ -608,7 +609,7 @@ function createMainWindow(): BrowserWindow {
     height: 820,
     minWidth: 1040,
     minHeight: 680,
-    backgroundColor: THEMES.find((t) => t.id === appSettings.theme)?.bgHex ?? '#3B3230',
+    backgroundColor: THEMES.find((t) => t.id === appSettings.theme)?.bgHex ?? '#080D1C',
     frame: false,
     show: false,
     autoHideMenuBar: true,

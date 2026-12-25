@@ -961,21 +961,21 @@ export const PROFILES: ProfileDefinition[] = [
 export const THEMES: ThemeDefinition[] = [
   {
     id: 'emerald-obsidian',
+    name: 'Cobalt',
+    description: 'Elektryczny niebieski (domyślny)',
+    accentHex: '#5B8CFF',
+    accentSoftHex: '#8DB0FF',
+    bgHex: '#080D1C',
+    surfaceHex: '#1747A8',
+  },
+  {
+    id: 'dusk',
     name: 'Zmierzch',
-    description: 'Ciepłe szkło z lawendowym akcentem (domyślny)',
+    description: 'Ciepłe szkło z lawendowym akcentem',
     accentHex: '#C4B0FF',
     accentSoftHex: '#DCCFFF',
     bgHex: '#3B3230',
     surfaceHex: '#6D4D38',
-  },
-  {
-    id: 'cobalt',
-    name: 'Cobalt',
-    description: 'Granatowe szkło z niebieskim akcentem',
-    accentHex: '#7EA6FF',
-    accentSoftHex: '#A9C4FF',
-    bgHex: '#141A28',
-    surfaceHex: '#23406F',
   },
   {
     id: 'onyx',

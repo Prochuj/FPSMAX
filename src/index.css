@@ -3,7 +3,8 @@
 @tailwind utilities;
 
 /*
- * Look: smoked glass over a soft, out-of-focus colour field.
+ * Look: smoked glass over a soft colour field, cut by the brand mark's lean (--lean):
+ * main actions, active tabs and meters are slanted slabs. Nothing loops while the app is idle.
  * Each theme sets its ground, three ambient colours (--amb-*) and one accent.
  */
 :root {
@@ -17,12 +18,31 @@
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.18);
   --glass-blur: 16px;
+  --lean: -15.6deg;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --dock-space: 112px;
 }
 
 :root,
 [data-theme='emerald-obsidian'],
 [data-theme='emerald'] {
+  --bg-base: #080d1c;
+  --amb-a: #1747a8;
+  --amb-b: #0b5f7d;
+  --amb-c: #3a2a8f;
+  --accent: #5b8cff;
+  --accent-soft: #8db0ff;
+  --accent-dim: #3f6fe8;
+  /* Dark text on Cobalt: white on #5b8cff is only ~3:1 */
+  --accent-fg: #060a16;
+  --accent-rgb: 91, 140, 255;
+  --text-primary: #f2f6ff;
+  --text-secondary: #c8d1e4;
+  --text-muted: #b2bcd1;
+}
+
+[data-theme='dusk'] {
   --bg-base: #3b3230;
   --amb-a: #6d4d38;
   --amb-b: #59605c;
@@ -35,21 +55,6 @@
   --text-primary: #fbf8f9;
   --text-secondary: #ded7da;
   --text-muted: #cdc5c9;
-}
-
-[data-theme='cobalt'] {
-  --bg-base: #141a28;
-  --amb-a: #23406f;
-  --amb-b: #24505c;
-  --amb-c: #35305f;
-  --accent: #7ea6ff;
-  --accent-soft: #a9c4ff;
-  --accent-dim: #5b8cff;
-  --accent-fg: #0a0f1e;
-  --accent-rgb: 126, 166, 255;
-  --text-primary: #f2f5fb;
-  --text-secondary: #c3cbdb;
-  --text-muted: #a9b2c6;
 }
 
 [data-theme='onyx'] {
@@ -122,19 +127,42 @@ html.glass-mode {
 @layer components {
   /* The field is already soft, so panels need no backdrop blur to read as frosted glass */
   .ambient {
+    isolation: isolate;
     background:
+      linear-gradient(105.6deg, transparent 57%, rgba(var(--accent-rgb), 0.13) 57.1%, transparent 66%),
+      linear-gradient(105.6deg, transparent 69%, rgba(var(--accent-rgb), 0.09) 69.1%, transparent 74%),
       radial-gradient(60% 75% at 30% 0%, var(--amb-a), transparent 72%),
-      radial-gradient(55% 80% at 88% 22%, var(--amb-b), transparent 74%),
-      radial-gradient(70% 70% at 62% 105%, var(--amb-a), transparent 70%),
+      radial-gradient(55% 80% at 92% 18%, var(--amb-b), transparent 74%),
+      radial-gradient(70% 60% at 62% 108%, var(--amb-a), transparent 70%),
       radial-gradient(50% 70% at 0% 90%, var(--amb-c), transparent 75%),
       var(--bg-base);
   }
 
+  /* Boost on: the whole field heats up */
+  .ambient::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      linear-gradient(105.6deg, transparent 57%, rgba(var(--accent-rgb), 0.14) 57.1%, transparent 68%),
+      radial-gradient(75% 55% at 50% 108%, rgba(var(--accent-rgb), 0.5), transparent 75%);
+    opacity: 0;
+    transition: opacity 700ms var(--ease-out);
+  }
+
+  .ambient[data-boost='true']::before {
+    opacity: 1;
+  }
+
   .glass {
-    background: var(--bg-surface);
+    background:
+      linear-gradient(105.6deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 38%, transparent 60%),
+      var(--bg-surface);
     border: 1px solid var(--border-subtle);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09),
       0 14px 32px -20px rgba(0, 0, 0, 0.55);
   }
 
@@ -166,10 +194,67 @@ html.glass-mode {
     -webkit-backdrop-filter: blur(28px) saturate(150%);
   }
 
-  /* Selected pills and main actions: pale, lit from above */
+  .glass-dock[data-live='true'] {
+    border-color: rgba(var(--accent-rgb), 0.6);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 0 44px -10px rgba(var(--accent-rgb), 0.75);
+  }
+
   .lit {
-    background: linear-gradient(to bottom, color-mix(in srgb, var(--accent-soft) 35%, white), var(--accent-soft));
+    background: linear-gradient(to bottom, var(--accent-soft), var(--accent));
     color: var(--accent-fg);
+  }
+
+  /* Main action: a lit slab leaning like the logo. The label stays upright. */
+  .slab {
+    position: relative;
+    isolation: isolate;
+    color: var(--accent-fg);
+  }
+
+  .slab::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 5px;
+    transform: skewX(var(--lean));
+    background:
+      linear-gradient(90deg, transparent 40%, rgba(255, 255, 255, 0.65) 50%, transparent 60%) 130% 0 / 300% 100% no-repeat,
+      linear-gradient(to bottom, var(--accent-soft), var(--accent));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      0 6px 26px -8px rgba(var(--accent-rgb), 0.9);
+    transition:
+      box-shadow 200ms ease,
+      background-position 0ms;
+  }
+
+  /* One glint on hover; it resets unseen on leave */
+  .slab:hover::before {
+    background-position: -30% 0, 0 0;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.55),
+      0 6px 34px -4px rgba(var(--accent-rgb), 1);
+    transition:
+      box-shadow 200ms ease,
+      background-position 600ms var(--ease-out);
+  }
+
+  .slab:focus-visible {
+    outline: none;
+  }
+
+  .slab:focus-visible::before {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 3px;
+  }
+
+  /* Rev-counter style level: leaning segments */
+  .meter {
+    transform: skewX(var(--lean));
+    mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
   }
 }
 
@@ -186,6 +271,11 @@ html.glass-mode {
     font-family: Geist, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     overflow: hidden;
     user-select: none;
+  }
+
+  h1,
+  .font-display {
+    font-family: 'Chakra Petch', Geist, system-ui, 'Segoe UI', sans-serif;
   }
 
   input,
@@ -240,11 +330,29 @@ html.glass-mode {
 @keyframes fpsmaxFadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(12px);
+  }
+}
+
+@keyframes gaugeFill {
+  from {
+    stroke-dashoffset: var(--arc);
+  }
+}
+
+/* Light running through the dock while a boost is being applied */
+@keyframes dockSweep {
+  from {
+    transform: translateX(-100%) skewX(var(--lean));
   }
   to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(400%) skewX(var(--lean));
+  }
+}
+
+@keyframes boltBar {
+  50% {
+    opacity: 0.25;
   }
 }
 
@@ -270,8 +378,36 @@ html.glass-mode {
   }
 }
 
-.animate-view-enter {
-  animation: fpsmaxFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+/* Sections arrive one after another. No forwards fill: a kept transform would trap fixed modals. */
+.animate-view-enter > :not(.fixed) {
+  animation: fpsmaxFadeIn 280ms var(--ease-out) backwards;
+}
+
+.animate-view-enter > :nth-child(2) {
+  animation-delay: 35ms;
+}
+
+.animate-view-enter > :nth-child(3) {
+  animation-delay: 70ms;
+}
+
+.animate-view-enter > :nth-child(n + 4) {
+  animation-delay: 105ms;
+}
+
+.animate-gauge {
+  animation: gaugeFill 800ms var(--ease-out);
+  transition:
+    stroke-dashoffset 600ms var(--ease-out),
+    stroke 200ms ease;
+}
+
+.animate-dock-sweep {
+  animation: dockSweep 1100ms linear infinite;
+}
+
+.animate-bolt-bar {
+  animation: boltBar 700ms var(--ease-in-out) infinite;
 }
 
 .animate-modal-enter {
@@ -327,12 +463,16 @@ html.glass-mode {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* Settings > Wygląd > Animacje. Not prefers-reduced-motion: gaming PCs often have Windows animations
+   switched off for speed (our own visual-effects tweak does it), which silenced the whole app. */
+html.reduce-motion {
   .frames-loader i {
     animation: none !important;
   }
 
-  .animate-view-enter,
+  .animate-view-enter > :not(.fixed),
+  .animate-gauge,
+  .animate-dock-sweep,
   .animate-modal-enter,
   .animate-toast-enter {
     animation: none !important;

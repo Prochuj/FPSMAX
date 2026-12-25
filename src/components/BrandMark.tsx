@@ -1,11 +1,18 @@
 import React from 'react';
 
+/** The mark's three bars, top to bottom, on a 32x32 grid. */
+export const BRAND_BARS = [
+  'M10.78 6.75L26.18 6.75L24.78 11.75L9.38 11.75Z',
+  'M8.89 13.5L19.89 13.5L18.49 18.5L7.49 18.5Z',
+  'M7 20.25L12.4 20.25L11 25.25L5.6 25.25Z',
+];
+
 /** FPSMAX mark: three frames stacked into a leaning F. Keep in sync with assets/icon.svg. */
 export function BrandMark({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
       <rect width="32" height="32" rx="7.5" fill="var(--accent)" />
-      <path d="M10.78 6.75L26.18 6.75L24.78 11.75L9.38 11.75ZM8.89 13.5L19.89 13.5L18.49 18.5L7.49 18.5ZM7.00 20.25L12.40 20.25L11.00 25.25L5.60 25.25Z" fill="var(--accent-fg)" />
+      <path d={BRAND_BARS.join('')} fill="var(--accent-fg)" />
     </svg>
   );
 }

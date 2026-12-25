@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { cn } from '../../lib/format';
+import { useActiveRect } from '../../lib/use-active-rect';
 
 export interface SubTabItem {
   id: string;
@@ -14,48 +15,81 @@ export interface SubTabsProps {
   className?: string;
 }
 
-export function SubTabs({ tabs, active, onChange, className }: SubTabsProps) {
+const TAB = 'inline-flex h-9 items-center gap-2 px-4 text-[13px] font-semibold';
+/** Horizontal run of the brand mark's 15.6° lean over a 36 px tab. */
+const LEAN_PX = 10;
+
+function TabLabel({ tab, lit = false }: { tab: SubTabItem; lit?: boolean }) {
   return (
-    <div
-      role="tablist"
-      className={cn(
-        'inline-flex w-fit max-w-full flex-wrap items-center gap-2',
-        className
+    <>
+      <span>{tab.label}</span>
+      {typeof tab.count === 'number' && (
+        <span
+          className={cn(
+            'rounded px-1.5 py-0.5 text-xs font-mono-nums leading-none',
+            lit ? 'bg-black/20' : 'bg-white/[0.1]'
+          )}
+        >
+          {tab.count}
+        </span>
       )}
-    >
-      {tabs.map((tab) => {
-        const isActive = tab.id === active;
-        return (
-          <button
-            key={tab.id}
-            role="tab"
-            type="button"
-            aria-selected={isActive}
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              'relative inline-flex h-9 items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-colors duration-150 ease-out',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]',
-              isActive
-                ? 'lit border-transparent'
-                : 'border-[var(--border-subtle)] bg-white/[0.07] text-[var(--text-primary)] hover:bg-white/[0.13]'
-            )}
+    </>
+  );
+}
+
+export function SubTabs({ tabs, active, onChange, className }: SubTabsProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const r = useActiveRect(listRef, [active, tabs]);
+  const layout = 'flex flex-wrap items-center gap-1';
+
+  return (
+    <div className={cn('glass w-fit max-w-full rounded-xl p-1', className)}>
+      <div ref={listRef} role="tablist" className={cn('relative', layout)}>
+        {tabs.map((tab) => {
+          const isActive = tab.id === active;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              type="button"
+              aria-selected={isActive}
+              data-active={isActive}
+              onClick={() => onChange(tab.id)}
+              className={cn(
+                TAB,
+                'rounded-lg text-[var(--text-secondary)] transition-colors duration-150 ease-out hover:text-[var(--text-primary)]',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]'
+              )}
+            >
+              <TabLabel tab={tab} />
+            </button>
+          );
+        })}
+
+        {/* The same row in its lit state, seen only through a slanted window that slides to the active tab */}
+        {r && (
+          <div
+            aria-hidden="true"
+            className={cn('lit pointer-events-none absolute inset-0 transition-[clip-path] duration-[260ms] ease-[var(--ease-in-out)]', layout)}
+            style={{
+              clipPath: `polygon(${[
+                [r.left + LEAN_PX, r.top],
+                [r.left + r.width, r.top],
+                [r.left + r.width - LEAN_PX, r.top + r.height],
+                [r.left, r.top + r.height],
+              ]
+                .map(([x, y]) => `${x}px ${y}px`)
+                .join(', ')})`,
+            }}
           >
-            <span>{tab.label}</span>
-            {typeof tab.count === 'number' && (
-              <span
-                className={cn(
-                  'rounded-full px-2 py-0.5 text-xs font-mono-nums leading-none',
-                  isActive
-                    ? 'bg-black/15 text-[var(--accent-fg)]'
-                    : 'bg-white/[0.1] text-[var(--text-secondary)]'
-                )}
-              >
-                {tab.count}
+            {tabs.map((tab) => (
+              <span key={tab.id} className={TAB}>
+                <TabLabel tab={tab} lit />
               </span>
-            )}
-          </button>
-        );
-      })}
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

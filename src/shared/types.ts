@@ -14,7 +14,7 @@ export interface ActionResult {
 
 export type ThemeId =
   | 'emerald-obsidian'
-  | 'cobalt'
+  | 'dusk'
   | 'onyx'
   | 'aurora'
   | 'ember'
@@ -36,6 +36,8 @@ export interface AppSettings {
   minimizeToTray: boolean;
   startWithWindows: boolean;
   startupAnimation: boolean;
+  /** Interface motion. Overrides the Windows setting, which gaming tweaks usually turn off. */
+  animations: boolean;
   autoStartBoost: boolean;
   sidebarCollapsed: boolean;
   language: 'pl' | 'en';

@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useId } from 'react';
 
 export interface RingGaugeProps {
   value: number;
@@ -18,7 +18,11 @@ export const RingGauge = memo(function RingGauge({
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (clamped / 100) * circumference;
+  // Rev counter: 270° of ticks, open at the bottom
+  const arc = circumference * 0.75;
+  const tick = arc / 45;
+  const maskId = useId();
+  const ticks = { cx: size / 2, cy: size / 2, r: radius, fill: 'none', strokeWidth } as const;
 
   const strokeColor =
     clamped >= 75
@@ -36,34 +40,29 @@ export const RingGauge = memo(function RingGauge({
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90"
+        className="rotate-[135deg] overflow-visible"
       >
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="rgba(255,255,255,0.08)"
-          strokeWidth={strokeWidth}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          style={{
-            transition:
-              'stroke-dashoffset 220ms cubic-bezier(0.22, 1, 0.36, 1), stroke 200ms ease-out',
-          }}
-        />
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width={size} height={size}>
+          <circle {...ticks} stroke="#fff" strokeDasharray={`${tick * 0.55} ${tick * 0.45}`} />
+        </mask>
+        <g mask={`url(#${maskId})`}>
+          <circle
+            {...ticks}
+            stroke="rgba(255,255,255,0.16)"
+            strokeDasharray={`${arc} ${circumference}`}
+          />
+          <circle
+            {...ticks}
+            className="animate-gauge"
+            stroke={strokeColor}
+            strokeDasharray={`${arc} ${circumference * 2}`}
+            strokeDashoffset={arc * (1 - clamped / 100)}
+            style={{ '--arc': arc } as React.CSSProperties}
+          />
+        </g>
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="font-mono-nums text-[34px] font-medium tracking-[-0.03em] text-[var(--text-primary)] leading-none">
+        <span className="font-display text-[42px] font-bold text-[var(--text-primary)] leading-none">
           {label ?? clamped}
         </span>
         {sublabel && (

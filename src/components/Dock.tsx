@@ -3,6 +3,7 @@ import { Crosshair, Globe, Layers, Loader2, MemoryStick, RotateCcw, Trash2, Zap 
 import { cn, formatBytes } from '../lib/format';
 import { useTelemetryStore } from '../lib/telemetry-store';
 import type { QuickBoostState } from '../shared/types';
+import { BRAND_BARS } from './BrandMark';
 import { ProgressBar } from './ui';
 
 export type QuickActionId = 'ram' | 'temp' | 'shaders' | 'dns';
@@ -45,10 +46,10 @@ const DockMeters = memo(function DockMeters() {
   return (
     <>
       {meters.map(([label, value]) => (
-        <div key={label} className="w-14">
+        <div key={label} className="w-[60px]">
           <div className="mb-1.5 flex justify-between text-xs">
             <span className="text-[var(--text-secondary)]">{label}</span>
-            <span className="tabular-nums text-[var(--text-primary)]">
+            <span className="font-display font-semibold text-[var(--text-primary)]">
               {value == null ? '–' : Math.round(value)}
             </span>
           </div>
@@ -117,17 +118,30 @@ export const Dock = memo(function Dock({
   return (
     <section
       aria-label="Szybkie sterowanie"
-      className="glass-dock absolute inset-x-3 bottom-3 z-30 grid h-[88px] grid-cols-[1fr_auto_1fr] items-center gap-4 rounded-[28px] px-4"
+      className="glass-dock absolute inset-x-3 bottom-3 z-30 grid h-[88px] grid-cols-[1fr_auto_1fr] items-center gap-4 rounded-2xl px-4 transition-[border-color,box-shadow] duration-500 ease-out"
+      data-live={active || boosting}
     >
-      <div className="flex min-w-0 items-center gap-3.5">
-        <div
-          className={cn(
-            'flex h-14 w-14 shrink-0 items-center justify-center rounded-xl',
-            active || boosting ? 'lit' : 'bg-white/[0.08] text-[var(--text-secondary)]'
-          )}
-        >
-          <Zap className={cn('h-6 w-6', active && 'fill-current')} />
+      {boosting && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+          <div className="animate-dock-sweep h-full w-1/4 bg-gradient-to-r from-transparent via-[rgba(var(--accent-rgb),0.45)] to-transparent" />
         </div>
+      )}
+      <div className="flex min-w-0 items-center gap-3.5">
+        {/* The brand mark's three bars double as the boost light */}
+        <svg viewBox="4 5 24 22" className="h-12 w-[52px] shrink-0 pl-1" aria-hidden="true">
+          {BRAND_BARS.map((d, i) => (
+            <path
+              key={d}
+              d={d}
+              style={{ transitionDelay: `${i * 90}ms`, animationDelay: `${i * 120}ms` }}
+              className={cn(
+                'transition-[fill] duration-300 ease-out',
+                active || boosting ? 'fill-[var(--accent)]' : 'fill-white/20',
+                boosting && 'animate-bolt-bar'
+              )}
+            />
+          ))}
+        </svg>
         <div className="min-w-0" aria-live="polite">
           <div className="truncate text-sm font-semibold text-[var(--text-primary)]">{title}</div>
           <div className="mt-0.5 truncate text-[13px] text-[var(--text-secondary)]">{detail}</div>
@@ -143,8 +157,7 @@ export const Dock = memo(function Dock({
           disabled={busy !== null}
           onClick={active ? onRevertBoost : onBoost}
           className={cn(
-            'lit mx-3 flex h-14 w-14 items-center justify-center rounded-full transition-[filter,transform] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none',
-            FOCUS
+            'slab mx-5 flex h-14 w-20 items-center justify-center transition-transform duration-150 ease-out active:scale-[0.96] disabled:pointer-events-none'
           )}
         >
           {boosting || busy === 'revert' ? (
@@ -165,10 +178,10 @@ export const Dock = memo(function Dock({
           aria-label="Nakładka w grach"
           aria-pressed={overlayVisible}
           className={cn(
-            'flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150',
+            'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150',
             overlayVisible
-              ? 'lit'
-              : 'text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--text-primary)]',
+              ? 'border-[rgba(var(--accent-rgb),0.55)] bg-[rgba(var(--accent-rgb),0.24)] text-[var(--accent-soft)]'
+              : 'border-transparent text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--text-primary)]',
             FOCUS
           )}
         >

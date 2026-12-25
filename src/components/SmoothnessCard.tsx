@@ -52,7 +52,7 @@ export function SmoothnessCard({ onOpen }: { onOpen: () => void }) {
       ].map(([label, value]) => (
         <div key={label}>
           <div className="text-[13px] text-[var(--text-secondary)]">{label}</div>
-          <div className="mt-1 text-[28px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)]">
+          <div className="mt-1 font-display text-[32px] font-bold leading-none text-[var(--text-primary)]">
             {value === null ? '–' : Math.round(Number(value))}
           </div>
         </div>

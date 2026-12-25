@@ -4,7 +4,7 @@ module.exports = {
   darkMode: 'class',
   theme: {
     extend: {
-      borderRadius: { md: '8px', lg: '12px', xl: '16px', '2xl': '24px' },
+      borderRadius: { md: '8px', lg: '10px', xl: '14px', '2xl': '20px' },
       fontFamily: {
         sans: [
           'Geist',

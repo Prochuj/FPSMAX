@@ -115,6 +115,7 @@ export function MainApp() {
     () => (document.documentElement.dataset.theme as ThemeId) || 'emerald-obsidian'
   );
   const [glassEnabled, setGlassEnabled] = useState(false);
+  const [animationsEnabled, setAnimationsEnabled] = useState(true);
   const [overlayHotkey, setOverlayHotkey] = useState('Alt+I');
 
   const [isMaximized, setIsMaximized] = useState(false);
@@ -203,6 +204,10 @@ export function MainApp() {
     document.documentElement.classList.toggle('glass-mode', glassEnabled);
   }, [glassEnabled]);
 
+  useEffect(() => {
+    document.documentElement.classList.toggle('reduce-motion', !animationsEnabled);
+  }, [animationsEnabled]);
+
   // Global keyboard shortcuts: Ctrl+K (Command Palette) & Ctrl+1..9 (Navigation)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -255,6 +260,7 @@ export function MainApp() {
         if (settings) {
           setThemeId(settings.theme || 'emerald-obsidian');
           setGlassEnabled(Boolean(settings.glassMode));
+          setAnimationsEnabled(settings.animations !== false);
           setSidebarCollapsed(Boolean(settings.sidebarCollapsed));
           setOverlayHotkey(settings.overlayHotkey || 'Alt+I');
         }
@@ -352,6 +358,15 @@ export function MainApp() {
     setGlassEnabled(nextGlass);
     try {
       await window.fpsmax?.updateAppSettings({ glassMode: nextGlass });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleAnimationsChange = useCallback(async (next: boolean) => {
+    setAnimationsEnabled(next);
+    try {
+      await window.fpsmax?.updateAppSettings({ animations: next });
     } catch {
       // ignore
     }
@@ -654,7 +669,7 @@ export function MainApp() {
   );
 
   return (
-    <div className="ambient relative flex h-screen w-screen flex-col overflow-hidden text-[var(--text-primary)]">
+    <div data-boost={boostState.active || dockBusy === 'boost'} className="ambient relative flex h-screen w-screen flex-col overflow-hidden text-[var(--text-primary)]">
       <Titlebar
         isAdmin={isAdmin || !adminStatus}
         isMaximized={isMaximized}
@@ -752,6 +767,8 @@ export function MainApp() {
                     onThemeChange={handleThemeChange}
                     glassEnabled={glassEnabled}
                     onGlassChange={handleGlassChange}
+                    animationsEnabled={animationsEnabled}
+                    onAnimationsChange={handleAnimationsChange}
                   />
                 )}
               </Suspense>

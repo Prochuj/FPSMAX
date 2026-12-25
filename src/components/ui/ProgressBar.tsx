@@ -26,13 +26,13 @@ export const ProgressBar = memo(function ProgressBar({
   return (
     <div
       className={cn(
-        'h-1 w-full overflow-hidden rounded-full bg-white/[0.08]',
+        'meter h-2 w-full overflow-hidden bg-white/[0.14]',
         className
       )}
     >
       <div
         className={cn(
-          'h-full w-full origin-left rounded-full transition-transform duration-200 ease-out',
+          'h-full w-full origin-left transition-transform duration-500 ease-[var(--ease-out)]',
           TONE_FILL[tone]
         )}
         style={{ transform: `scaleX(${pct / 100})` }}

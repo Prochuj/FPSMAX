@@ -1283,7 +1283,7 @@ export function GamingPage({
                   type="button"
                   onClick={() => setCategoryFilter(cat.id)}
                   className={cn(
-                    'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors duration-150',
+                    'rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors duration-150',
                     active
                       ? 'border-[rgba(var(--accent-rgb),0.36)] bg-white/[0.09] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle)] bg-transparent text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'

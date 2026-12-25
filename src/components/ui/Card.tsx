@@ -15,7 +15,7 @@ export function Card({ children, className, hover = false, onClick }: CardProps)
       className={cn(
         'fpsmax-card glass rounded-2xl p-6',
         hover &&
-          'transition-[border-color,background-color,transform] duration-200 ease-out hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]',
+          'transition-[border-color,transform] duration-200 ease-[var(--ease-out)] hover:-translate-y-0.5 hover:border-[rgba(var(--accent-rgb),0.55)]',
         onClick && 'cursor-pointer active:scale-[0.995]',
         className
       )}

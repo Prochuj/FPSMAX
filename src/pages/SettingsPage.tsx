@@ -13,6 +13,8 @@ export type SettingsPageProps = ModulePageProps & {
   onThemeChange: (id: ThemeId) => void;
   glassEnabled: boolean;
   onGlassChange: (v: boolean) => void;
+  animationsEnabled: boolean;
+  onAnimationsChange: (v: boolean) => void;
   overlayHotkey: string;
   onOverlayHotkeyChange: (hotkey: string) => void;
 };
@@ -99,6 +101,8 @@ export function SettingsPage({
   onThemeChange,
   glassEnabled,
   onGlassChange,
+  animationsEnabled,
+  onAnimationsChange,
   overlayHotkey,
   onOverlayHotkeyChange,
 }: SettingsPageProps) {
@@ -324,6 +328,12 @@ export function SettingsPage({
           <Section title="Okno">
             <Row title="Efekt szkła" description="Półprzezroczyste panele i rozmyte tło okna.">
               <Switch label="Efekt szkła" checked={glassEnabled} onChange={onGlassChange} />
+            </Row>
+            <Row
+              title="Animacje"
+              description="Płynne przejścia w aplikacji, także gdy w Windows animacje są wyłączone."
+            >
+              <Switch label="Animacje" checked={animationsEnabled} onChange={onAnimationsChange} />
             </Row>
           </Section>
         </>

@@ -16,7 +16,7 @@ export interface ButtonProps {
 
 const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'lit font-semibold border border-transparent hover:brightness-110',
+    'slab font-semibold border border-transparent focus-visible:ring-0',
   secondary:
     'bg-white/[0.08] text-[var(--text-primary)] border border-white/10 hover:bg-white/[0.14]',
   ghost:
@@ -26,9 +26,9 @@ const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
 };
 
 const SIZE_CLASSES: Record<NonNullable<ButtonProps['size']>, string> = {
-  sm: 'h-9 px-3.5 text-[13px] gap-2 rounded-full',
-  md: 'h-10 px-4 text-sm gap-2 rounded-full',
-  lg: 'h-11 px-5 text-sm gap-2 rounded-full',
+  sm: 'h-9 px-3.5 text-[13px] gap-2 rounded-lg',
+  md: 'h-10 px-4 text-sm gap-2 rounded-lg',
+  lg: 'h-11 px-5 text-sm gap-2 rounded-lg',
 };
 
 export function Button({
@@ -52,7 +52,7 @@ export function Button({
       onClick={onClick}
       className={cn(
         'inline-flex items-center justify-center font-medium select-none whitespace-nowrap',
-        'transition-[background-color,border-color,color,filter,transform] duration-150 ease-out active:scale-[0.98]',
+        'transition-[background-color,border-color,color,filter,transform] duration-150 ease-out active:scale-[0.97]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]',
         'disabled:opacity-45 disabled:pointer-events-none',
         VARIANT_CLASSES[variant],

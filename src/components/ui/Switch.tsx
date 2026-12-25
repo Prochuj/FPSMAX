@@ -39,7 +39,7 @@ export function Switch({
       <span
         className={cn(
           'pointer-events-none flex h-4 w-4 items-center justify-center rounded-full shadow-sm',
-          'transition-transform duration-150 ease-out',
+          'transition-transform duration-200 ease-[var(--ease-out)]',
           checked
             ? 'translate-x-5 bg-[var(--accent-fg)]'
             : 'translate-x-0.5 bg-[var(--text-secondary)]'
