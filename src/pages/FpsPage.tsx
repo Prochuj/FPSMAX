@@ -146,7 +146,11 @@ function LiveTab(props: ModulePageProps) {
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{status.game}</h2>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            {live ? 'Pomiar trwa. Zapiszę go po wyjściu z gry.' : 'Czekam na pierwsze klatki…'}
+            {!status.focused
+              ? 'Pomiar wstrzymany, bo gra jest w tle. Wróci sam, gdy wrócisz do gry.'
+              : live
+                ? 'Pomiar trwa. Zapiszę go po wyjściu z gry.'
+                : 'Czekam na pierwsze klatki…'}
           </p>
         </div>
         <Button size="sm" onClick={() => void window.fpsmax.stopFps()}>

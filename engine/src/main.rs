@@ -125,7 +125,7 @@ impl Engine {
             Cmd::Timer { on } => json!(timer(on)?),
             Cmd::FpsStart { pid } => {
                 self.stop_fps();
-                let me = Arc::downgrade(self);
+                let (me, on_focus) = (Arc::downgrade(self), Arc::downgrade(self));
                 let monitor = fps::Monitor::start(pid, move |live| {
                     if let Some(me) = me.upgrade() {
                         me.show(overlay::Msg::Fps { fps: live.fps, low1: live.low1_fps, graph: live.graph.clone() });
@@ -133,22 +133,29 @@ impl Engine {
                     let mut v = json!(live);
                     v["event"] = json!("fps");
                     event(v);
+                }, move |focused| {
+                    if let Some(me) = on_focus.upgrade().filter(|_| !focused) {
+                        me.show(overlay::Msg::NoFps);
+                    }
+                    event(json!({ "event": "fps_focus", "pid": pid, "focused": focused }));
                 })?;
                 *self.monitor.lock().unwrap() = Some(monitor);
                 Value::Null
             }
             Cmd::FpsStop => json!(self.stop_fps()),
             Cmd::Capture { seconds } => {
+                let length = Duration::from_secs_f64(seconds.clamp(1.0, 600.0));
                 let pid = {
                     let m = self.monitor.lock().unwrap();
                     let m = m.as_ref().ok_or("Pomiar FPS nie działa.")?;
-                    m.begin_capture();
+                    m.begin_capture(length);
                     m.pid
                 };
-                std::thread::sleep(Duration::from_secs_f64(seconds.clamp(1.0, 600.0)));
+                std::thread::sleep(length + fps::DELIVERY);
                 let m = self.monitor.lock().unwrap();
                 let m = m.as_ref().filter(|m| m.pid == pid).ok_or("Gra została zamknięta w trakcie pomiaru.")?;
-                json!(m.end_capture().ok_or("Gra nie wyświetliła ani jednej klatki.")?)
+                let run = m.end_capture().filter(|r| r.seconds >= length.as_secs_f64() * 0.9);
+                json!(run.ok_or("Gra nie była cały czas na pierwszym planie. Powtórz przebieg.")?)
             }
             Cmd::Overlay { config } => {
                 self.overlay.lock().unwrap().get_or_insert_with(overlay::spawn);

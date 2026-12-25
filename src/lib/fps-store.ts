@@ -10,7 +10,7 @@ interface FpsSnapshot {
 }
 
 let snapshot: FpsSnapshot = {
-  status: { state: 'idle', game: null, pid: null, message: null, live: null, capture: null },
+  status: { state: 'idle', game: null, pid: null, message: null, live: null, focused: true, capture: null },
   graph: [],
 };
 const subscribers = new Set<() => void>();

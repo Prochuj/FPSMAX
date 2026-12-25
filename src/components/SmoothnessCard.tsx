@@ -16,7 +16,7 @@ export function SmoothnessCard({ onOpen }: { onOpen: () => void }) {
   const { live } = status;
   const shown =
     status.state === 'measuring' && live
-      ? { game: status.game, note: 'Pomiar trwa', avg: live.fps, low1: live.low1Fps, gpu: live.gpuBusyPercent }
+      ? { game: status.game, note: status.focused ? 'Pomiar trwa' : 'Wstrzymany, gra jest w tle', avg: live.fps, low1: live.low1Fps, gpu: live.gpuBusyPercent }
       : last && {
           game: last.game,
           note: formatDateTime(last.startedAt),
@@ -47,7 +47,7 @@ export function SmoothnessCard({ onOpen }: { onOpen: () => void }) {
         <p className="mt-1 text-[13px] text-[var(--text-muted)]">{shown.note}</p>
       </div>
       {[
-        [!live ? 'Średnie FPS' : 'FPS teraz', shown.avg],
+        [!live ? 'Średnie FPS' : 'FPS', shown.avg],
         ['1% low', shown.low1],
       ].map(([label, value]) => (
         <div key={label}>

@@ -29,7 +29,7 @@ let startedAt = '';
 /** A game the user told us to stop measuring; left alone until it is restarted. */
 let skippedPid: number | null = null;
 let armed: { id: string; side: FpsTestSide } | null = null;
-let status: FpsStatus = { state: 'idle', game: null, pid: null, message: null, live: null, capture: null };
+let status: FpsStatus = { state: 'idle', game: null, pid: null, message: null, live: null, focused: true, capture: null };
 
 function set(patch: Partial<FpsStatus>): void {
   status = { ...status, ...patch };
@@ -97,6 +97,7 @@ export async function startFps(pid: number, name: string): Promise<ActionResult>
   busy = true;
   try {
     if (status.state === 'measuring') await finish();
+    status = { ...status, focused: true }; // the engine reports the real state before it answers
     await engine.call('fps_start', { pid });
     startedAt = new Date().toISOString();
     skippedPid = null;
@@ -137,6 +138,7 @@ export async function stopFps(): Promise<void> {
 export async function captureArmedRun(): Promise<ActionResult> {
   if (!armed || status.capture) return { success: false, message: 'Pomiar już trwa.' };
   if (status.state !== 'measuring') return { success: false, message: 'Najpierw uruchom grę.' };
+  if (!status.focused) return { success: false, message: 'Gra musi być na pierwszym planie.' };
   const { id, side } = armed;
   const test = getFpsTests().find((t) => t.id === id);
   if (!test) return { success: false, message: 'Nie znaleziono testu.' };
@@ -174,6 +176,7 @@ export function initFpsMonitor(send: Emit, autoMeasure: boolean): void {
   engine.on('fps', (e) => {
     if (status.state === 'measuring' && e.pid === status.pid) set({ live: e as unknown as FpsLive });
   });
+  engine.on('fps_focus', (e) => set({ focused: e.focused === true }));
   engine.on('exit', () => {
     if (status.state === 'measuring') set({ state: 'idle', game: null, pid: null, live: null, capture: null });
   });

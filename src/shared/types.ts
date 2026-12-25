@@ -383,6 +383,8 @@ export interface FpsStatus {
   pid: number | null;
   message: string | null;
   live: FpsLive | null;
+  /** Only frames drawn while the game is the front window are counted. */
+  focused: boolean;
   /** Benchmark run in progress. */
   capture: { testId: string; side: FpsTestSide; endsAt: number } | null;
 }
