@@ -505,7 +505,7 @@ function getSharedWebPreferences(preloadPath: string): Electron.WebPreferences {
 }
 
 function refreshOverlay(): void {
-  syncOverlay(overlayConfig, THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF');
+  syncOverlay(overlayConfig, THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#C4B0FF');
 }
 
 function setOverlayVisible(visible: boolean): OverlayConfig {
@@ -575,7 +575,7 @@ async function showWithSplash(win: BrowserWindow): Promise<void> {
   appReady.catch(() => undefined);
 
   try {
-    const accent = THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#5B8CFF';
+    const accent = THEMES.find((t) => t.id === appSettings.theme)?.accentHex ?? '#C4B0FF';
     const devServerUrl = process.env.VITE_DEV_SERVER_URL;
     await within(
       4000,
@@ -608,7 +608,7 @@ function createMainWindow(): BrowserWindow {
     height: 820,
     minWidth: 1040,
     minHeight: 680,
-    backgroundColor: '#0A0C12',
+    backgroundColor: THEMES.find((t) => t.id === appSettings.theme)?.bgHex ?? '#3B3230',
     frame: false,
     show: false,
     autoHideMenuBar: true,

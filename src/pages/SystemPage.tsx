@@ -953,7 +953,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
           {/* Clean Borderless Page Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
                 System
               </h1>
               <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -1022,7 +1022,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                   type="button"
                   onClick={() => setStartupFilter(chip.id)}
                   className={cn(
-                    'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                    'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
                     startupFilter === chip.id
                       ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1268,13 +1268,13 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                                 }
                                 className="rounded-lg border border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-black/35 px-2.5 py-1.5 text-sm text-[var(--text-primary)] focus:border-[rgba(var(--accent-rgb),0.55)] focus:outline-none"
                               >
-                                <option value="normal" className="bg-[#151821]">
+                                <option value="normal" className="bg-[var(--bg-popover)]">
                                   Normalny
                                 </option>
-                                <option value="above_normal" className="bg-[#151821]">
+                                <option value="above_normal" className="bg-[var(--bg-popover)]">
                                   Powyżej norm.
                                 </option>
-                                <option value="high" className="bg-[#151821]">
+                                <option value="high" className="bg-[var(--bg-popover)]">
                                   Wysoki
                                 </option>
                               </select>
@@ -1422,7 +1422,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                   type="button"
                   onClick={() => setCleanupFilter(chip.id)}
                   className={cn(
-                    'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                    'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
                     cleanupFilter === chip.id
                       ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1505,7 +1505,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                         className={cn(
                           'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors',
                           checked
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[#090B10]'
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
                             : 'border-[var(--border-subtle)] bg-black/25'
                         )}
                       >
@@ -1629,7 +1629,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                     type="button"
                     onClick={() => setServiceFilter(chip.id)}
                     className={cn(
-                      'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                      'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
                       serviceFilter === chip.id
                         ? 'border-[rgba(var(--accent-rgb),0.55)] bg-[rgba(var(--accent-rgb),0.14)] text-[var(--accent)]'
                         : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

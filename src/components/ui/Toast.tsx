@@ -49,7 +49,7 @@ export const ToastContainer = memo(function ToastContainer({ toasts, onDismiss }
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-full max-w-md flex-col gap-2.5"
+      className="pointer-events-none fixed bottom-[var(--dock-space)] right-5 z-50 flex w-full max-w-md flex-col gap-2.5"
     >
       {toasts.map((toast) => {
         const meta = TONE_META[toast.tone];

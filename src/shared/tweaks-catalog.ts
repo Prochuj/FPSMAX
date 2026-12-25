@@ -955,54 +955,63 @@ export const PROFILES: ProfileDefinition[] = [
 ];
 
 // ============================================================================
-// 5 Avant-Garde Dark UI Themes
+// UI Themes (colours: keep in sync with src/index.css)
 // ============================================================================
 
 export const THEMES: ThemeDefinition[] = [
   {
     id: 'emerald-obsidian',
+    name: 'Zmierzch',
+    description: 'Ciepłe szkło z lawendowym akcentem (domyślny)',
+    accentHex: '#C4B0FF',
+    accentSoftHex: '#DCCFFF',
+    bgHex: '#3B3230',
+    surfaceHex: '#6D4D38',
+  },
+  {
+    id: 'cobalt',
     name: 'Cobalt',
-    description: 'Grafit z niebieskim akcentem (domyślny)',
-    accentHex: '#5B8CFF',
-    accentSoftHex: '#8DB0FF',
-    bgHex: '#0A0C12',
-    surfaceHex: '#11141B',
+    description: 'Granatowe szkło z niebieskim akcentem',
+    accentHex: '#7EA6FF',
+    accentSoftHex: '#A9C4FF',
+    bgHex: '#141A28',
+    surfaceHex: '#23406F',
   },
   {
     id: 'onyx',
     name: 'Onyx',
-    description: 'Czerń OLED z jasnoszarym akcentem',
+    description: 'Prawie czarne szkło z jasnoszarym akcentem',
     accentHex: '#E4E4E7',
     accentSoftHex: '#FAFAFA',
-    bgHex: '#050507',
-    surfaceHex: '#0E0F12',
+    bgHex: '#0C0C0E',
+    surfaceHex: '#232327',
   },
   {
     id: 'aurora',
     name: 'Limonka',
-    description: 'Grafit z limonkowym akcentem',
+    description: 'Leśne szkło z limonkowym akcentem',
     accentHex: '#C8F135',
     accentSoftHex: '#D6F76A',
-    bgHex: '#0B0C0E',
-    surfaceHex: '#16181C',
+    bgHex: '#1A1F1A',
+    surfaceHex: '#3A4A22',
   },
   {
     id: 'ember',
     name: 'Ember',
-    description: 'Ciepły grafit z pomarańczowym akcentem',
-    accentHex: '#FF7A45',
-    accentSoftHex: '#FF9A70',
-    bgHex: '#0C0A09',
-    surfaceHex: '#161311',
+    description: 'Rdzawe szkło z pomarańczowym akcentem',
+    accentHex: '#FF8A5A',
+    accentSoftHex: '#FFAB85',
+    bgHex: '#241A17',
+    surfaceHex: '#6A3420',
   },
   {
     id: 'glacier',
     name: 'Fiolet',
-    description: 'Ciemny łupek z fioletowym akcentem',
-    accentHex: '#A38BFF',
-    accentSoftHex: '#BCABFF',
-    bgHex: '#090910',
-    surfaceHex: '#12121F',
+    description: 'Nocne szkło z fioletowym akcentem',
+    accentHex: '#A994FF',
+    accentSoftHex: '#C3B4FF',
+    bgHex: '#1C1930',
+    surfaceHex: '#45368A',
   },
 ];
 

@@ -20,7 +20,7 @@
       } catch (e) {}
     </script>
   </head>
-  <body class="bg-[#0A0C12] text-zinc-100 antialiased overflow-hidden">
+  <body class="text-zinc-100 antialiased overflow-hidden">
     <div id="root"></div>
     <script>
       // Read by electron/main.ts, which shows the window once the startup splash (public/splash.html) is done.
@@ -29,7 +29,7 @@
       // does not cancel it: the user switches the startup animation in Settings.
       window.enterApp = () => {
         const shell = document.getElementById('root')?.firstElementChild;
-        const [bar, body] = shell ? shell.children : [];
+        const [bar, body, dock] = shell ? shell.children : [];
         const go = (el, from, delay) =>
           el?.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], {
             duration: 900, delay, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards',
@@ -37,6 +37,7 @@
         go(bar, 'translateY(-40px)', 0);
         go(body?.children[0], 'translateX(-70px)', 60);
         go(body?.children[1], 'translateY(50px) scale(0.95)', 120);
+        go(dock, 'translateY(70px)', 180);
       };
     </script>
     <script type="module" src="/src/main.tsx"></script>

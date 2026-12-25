@@ -16,9 +16,9 @@ export interface ButtonProps {
 
 const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary:
-    'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold hover:bg-[var(--accent-soft)] border border-transparent',
+    'lit font-semibold border border-transparent hover:brightness-110',
   secondary:
-    'bg-white/[0.04] text-[var(--text-primary)] border border-white/10 hover:bg-white/[0.08]',
+    'bg-white/[0.08] text-[var(--text-primary)] border border-white/10 hover:bg-white/[0.14]',
   ghost:
     'bg-transparent text-[var(--text-secondary)] border border-transparent hover:text-[var(--text-primary)] hover:bg-white/[0.05]',
   danger:
@@ -26,9 +26,9 @@ const VARIANT_CLASSES: Record<NonNullable<ButtonProps['variant']>, string> = {
 };
 
 const SIZE_CLASSES: Record<NonNullable<ButtonProps['size']>, string> = {
-  sm: 'h-9 px-3.5 text-[13px] gap-2 rounded-lg',
-  md: 'h-10 px-4 text-sm gap-2 rounded-[10px]',
-  lg: 'h-11 px-5 text-sm gap-2 rounded-[10px]',
+  sm: 'h-9 px-3.5 text-[13px] gap-2 rounded-full',
+  md: 'h-10 px-4 text-sm gap-2 rounded-full',
+  lg: 'h-11 px-5 text-sm gap-2 rounded-full',
 };
 
 export function Button({

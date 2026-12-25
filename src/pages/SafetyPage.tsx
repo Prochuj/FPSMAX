@@ -396,7 +396,7 @@ export function SafetyPage(props: ModulePageProps) {
       {/* Clean Borderless Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
             Bezpieczeństwo
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -905,11 +905,11 @@ export function SafetyPage(props: ModulePageProps) {
                 }
                 className="h-10 rounded-xl border border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:border-[rgba(var(--accent-rgb),0.55)] focus:outline-none"
               >
-                <option value="all" className="bg-[#151821]">
+                <option value="all" className="bg-[var(--bg-popover)]">
                   Wszystkie moduły
                 </option>
                 {(Object.keys(LOG_MODULE_LABELS) as ActionLogModule[]).map((mod) => (
-                  <option key={mod} value={mod} className="bg-[#151821]">
+                  <option key={mod} value={mod} className="bg-[var(--bg-popover)]">
                     {LOG_MODULE_LABELS[mod]}
                   </option>
                 ))}
@@ -942,7 +942,7 @@ export function SafetyPage(props: ModulePageProps) {
                 type="button"
                 onClick={() => setLogStatusFilter(chip.id)}
                 className={cn(
-                  'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                  'rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors',
                   logStatusFilter === chip.id
                     ? 'border-[rgba(var(--accent-rgb),0.55)] bg-white/[0.09] text-[var(--text-primary)]'
                     : 'border-[var(--border-subtle,rgba(255,255,255,0.08))] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

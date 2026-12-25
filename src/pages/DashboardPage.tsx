@@ -6,14 +6,11 @@ import {
   ChevronUp,
   Cpu,
   Flame,
-  Globe,
   HardDrive,
-  Layers,
   MemoryStick,
   Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Shield,
   ScanSearch,
   Trash2,
@@ -43,11 +40,7 @@ import {
   type ModulePageProps,
 } from '../components/ui';
 import { SmoothnessCard } from '../components/SmoothnessCard';
-import {
-  subscribeBoostActive,
-  useTelemetryStore,
-  type TelemetryHistory,
-} from '../lib/telemetry-store';
+import { useTelemetryStore, type TelemetryHistory } from '../lib/telemetry-store';
 import type { NavSectionId } from '../components/Sidebar';
 
 export type { TelemetryHistory };
@@ -60,17 +53,9 @@ export interface DashboardPageProps extends ModulePageProps {
   impactStats: ImpactStats;
   smartScanTrigger?: number;
   onDismissWelcome: () => void;
-  onBoostStateChange: React.Dispatch<React.SetStateAction<QuickBoostState>>;
   onProfileChange: (profile: ProfileId) => void;
   onNavigate: (section: NavSectionId, subTab?: string) => void;
 }
-
-const BOOST_STEPS = [
-  'Zwalnianie nieaktywnej pamięci RAM',
-  'Czyszczenie plików tymczasowych TEMP',
-  'Odświeżanie pamięci podręcznej DNS',
-  'Aktywacja bezpiecznych optymalizacji FPS',
-];
 
 const SMART_SCAN_STEPS = [
   { key: 'audit', label: 'Wydajność i FPS' },
@@ -273,15 +258,10 @@ export function DashboardPage({
   impactStats,
   smartScanTrigger = 0,
   onDismissWelcome,
-  onBoostStateChange,
   onProfileChange,
   onNavigate,
 }: DashboardPageProps) {
-  const [boosting, setBoosting] = useState(false);
-  const [boostStepIdx, setBoostStepIdx] = useState(0);
-  const [reverting, setReverting] = useState(false);
   const [switchingProfile, setSwitchingProfile] = useState<ProfileId | null>(null);
-  const [microLoading, setMicroLoading] = useState<string | null>(null);
 
   // Smart Scan 3-state machine
   const [scanPhase, setScanPhase] = useState<SmartScanPhase>('idle');
@@ -345,26 +325,8 @@ export function DashboardPage({
   useEffect(() => {
     runAudit(true);
     loadShortcuts();
-  }, [runAudit, loadShortcuts]);
-
-  useEffect(() => {
-    return subscribeBoostActive((active) => {
-      onBoostStateChange((prev) =>
-        prev.active !== active ? { ...prev, active } : prev
-      );
-    });
-  }, [onBoostStateChange]);
-
-  useEffect(() => {
-    if (!boosting) {
-      setBoostStepIdx(0);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setBoostStepIdx((prev) => (prev < BOOST_STEPS.length - 1 ? prev + 1 : prev));
-    }, 550);
-    return () => window.clearInterval(timer);
-  }, [boosting]);
+    // A boost changes the score, so check again after one
+  }, [runAudit, loadShortcuts, boostState.activatedAt]);
 
   const handleStartSmartScan = useCallback(async () => {
     if (!window.fpsmax || scanPhase === 'scanning') return;
@@ -538,73 +500,6 @@ export function DashboardPage({
     }
   };
 
-  const handleQuickBoost = async () => {
-    if (!window.fpsmax?.runQuickBoost) return;
-    setBoosting(true);
-    setBoostStepIdx(0);
-    try {
-      const res = await window.fpsmax.runQuickBoost();
-      setBoostStepIdx(BOOST_STEPS.length);
-      onBoostStateChange({
-        active: res.success,
-        activatedAt: new Date().toISOString(),
-        lastResult: res,
-      });
-      if (res.success) {
-        onRecordImpact?.({
-          freedBytes: res.cleanedJunkBytes,
-          ramFreedMb: Math.round(res.freedRamMb),
-          tweaksApplied: res.tweaksApplied,
-        });
-      }
-      onNotify(
-        res.summary ||
-          `Optymalizacja zakończona: zwolniono ${Math.round(res.freedRamMb)} MB RAM.`,
-        res.success ? 'success' : 'warning',
-        res.success
-          ? {
-              label: 'Cofnij',
-              onClick: () => {
-                handleRevertBoost();
-              },
-            }
-          : undefined
-      );
-      onRefreshTelemetry?.();
-      runAudit(true);
-    } catch (err) {
-      onNotify(
-        `Błąd podczas optymalizacji: ${err instanceof Error ? err.message : 'Nieznany błąd'}`,
-        'error'
-      );
-    } finally {
-      setBoosting(false);
-    }
-  };
-
-  const handleRevertBoost = async () => {
-    if (!window.fpsmax?.revertQuickBoost) return;
-    setReverting(true);
-    try {
-      const res = await window.fpsmax.revertQuickBoost();
-      if (res.success) {
-        onBoostStateChange({ active: false, lastResult: boostState.lastResult });
-      }
-      onNotify(
-        res.message || 'Cofnięto zmiany optymalizacji.',
-        res.success ? 'success' : 'warning'
-      );
-      onRefreshTelemetry?.();
-    } catch (err) {
-      onNotify(
-        `Nie udało się cofnąć optymalizacji: ${err instanceof Error ? err.message : 'Błąd'}`,
-        'error'
-      );
-    } finally {
-      setReverting(false);
-    }
-  };
-
   const handleApplyProfile = async (profileId: ProfileId) => {
     if (!window.fpsmax?.applyProfile || switchingProfile) return;
     const prevProfile = activeProfile;
@@ -644,55 +539,6 @@ export function DashboardPage({
       );
     } finally {
       setSwitchingProfile(null);
-    }
-  };
-
-  const handleMicroAction = async (key: 'ram' | 'temp' | 'shaders' | 'dns') => {
-    if (!window.fpsmax || microLoading) return;
-    setMicroLoading(key);
-    try {
-      if (key === 'ram') {
-        const res = await window.fpsmax.boostRam();
-        if (res.success && res.freedBytes > 0) {
-          onRecordImpact?.({ ramFreedMb: Math.round(res.freedBytes / (1024 * 1024)) });
-        }
-        onNotify(
-          res.message || `Zwolniono ${formatBytes(res.freedBytes)} pamięci RAM.`,
-          res.success ? 'success' : 'warning'
-        );
-      } else if (key === 'temp') {
-        const res = await window.fpsmax.cleanJunk(['user-temp', 'windows-temp']);
-        if (res.freedBytes > 0) {
-          onRecordImpact?.({ freedBytes: res.freedBytes });
-        }
-        onNotify(
-          res.message || `Usunięto ${formatBytes(res.freedBytes)} plików tymczasowych.`,
-          'success'
-        );
-      } else if (key === 'shaders') {
-        const res = await window.fpsmax.cleanShaderCache();
-        if (res.freedBytes > 0) {
-          onRecordImpact?.({ freedBytes: res.freedBytes });
-        }
-        onNotify(
-          res.message || `Wyczyszczono ${formatBytes(res.freedBytes)} cache shaderów GPU.`,
-          'success'
-        );
-      } else if (key === 'dns') {
-        const res = await window.fpsmax.flushDns();
-        onNotify(
-          res.message || 'Pamięć podręczna DNS została odświeżona.',
-          res.success ? 'success' : 'warning'
-        );
-      }
-      onRefreshTelemetry?.();
-    } catch (err) {
-      onNotify(
-        `Operacja nie powiodła się: ${err instanceof Error ? err.message : 'Błąd'}`,
-        'error'
-      );
-    } finally {
-      setMicroLoading(null);
     }
   };
 
@@ -831,7 +677,7 @@ export function DashboardPage({
     ? boostState.lastResult
       ? `Tryb Boost aktywny · zwolniono ${Math.round(boostState.lastResult.freedRamMb)} MB RAM i ${formatBytes(boostState.lastResult.cleanedJunkBytes)} śmieci`
       : 'Tryb Boost aktywny — wszystkie zmiany możesz cofnąć jednym kliknięciem.'
-    : 'Sprawdź wydajność, wolne miejsce i ping w jednym skanie lub odpal szybki Boost.';
+    : 'Sprawdź wydajność, wolne miejsce i ping w jednym skanie.';
 
   const anyPillarSelected =
     (selectedPillars.junk && (scanData?.safeJunkBytes ?? 0) > 0) ||
@@ -875,7 +721,7 @@ export function DashboardPage({
             <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
               <div className="flex flex-col gap-5">
                 <div>
-                  <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
                     Optymalizacja komputera
                   </h1>
                   <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
@@ -898,30 +744,8 @@ export function DashboardPage({
                     Inteligentny Skan
                   </Button>
 
-                  {!boostState.active ? (
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      loading={boosting}
-                      onClick={handleQuickBoost}
-                    >
-                      <Zap className="h-4 w-4 text-[var(--text-secondary)]" />
-                      {boosting ? 'Optymalizowanie…' : 'Szybki Boost'}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      loading={reverting}
-                      onClick={handleRevertBoost}
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      Cofnij Boost
-                    </Button>
-                  )}
-
                   {/* Clean 3-option segmented profile switcher */}
-                  <div className="inline-flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                  <div className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
                     {PROFILE_OPTIONS.map((prof) => {
                       const isActive = activeProfile === prof.id;
                       const isBusy = switchingProfile === prof.id;
@@ -932,9 +756,9 @@ export function DashboardPage({
                           disabled={switchingProfile !== null}
                           onClick={() => handleApplyProfile(prof.id)}
                           className={cn(
-                            'rounded-lg px-3.5 py-2 text-sm font-medium transition-colors duration-150',
+                            'rounded-full px-4 py-2 text-sm font-medium transition-colors duration-150',
                             isActive
-                              ? 'bg-white/[0.09] text-[var(--text-primary)]'
+                              ? 'bg-white/[0.16] text-[var(--text-primary)]'
                               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           )}
                         >
@@ -945,41 +769,6 @@ export function DashboardPage({
                   </div>
                 </div>
 
-                {boosting && (
-                  <div className="grid grid-cols-1 gap-2 rounded-xl border border-[rgba(var(--accent-rgb),0.22)] bg-[var(--bg-canvas)] p-4 sm:grid-cols-2">
-                    {BOOST_STEPS.map((step, idx) => {
-                      const done = idx < boostStepIdx;
-                      const active = idx === boostStepIdx;
-                      return (
-                        <div
-                          key={step}
-                          className={cn(
-                            'flex items-center gap-2.5 text-sm',
-                            done
-                              ? 'text-[var(--accent-soft)]'
-                              : active
-                                ? 'text-[var(--text-primary)] font-medium'
-                                : 'text-[var(--text-muted)]'
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-xs',
-                              done
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-                                : active
-                                  ? 'border-[var(--accent)] text-[var(--accent-soft)] animate-pulse'
-                                  : 'border-[var(--border-strong)]'
-                            )}
-                          >
-                            {done ? <Check className="h-3 w-3" /> : idx + 1}
-                          </span>
-                          <span className="truncate">{step}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               {/* Right: Clean Health Score RingGauge (localized telemetry subscription) */}
@@ -1016,7 +805,7 @@ export function DashboardPage({
         {scanPhase === 'scanning' && (
           <div className="flex flex-col gap-5 py-2">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
                 Trwa Inteligentny Skan…
               </h1>
               <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -1060,7 +849,7 @@ export function DashboardPage({
           <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
                   Wyniki Inteligentnego Skanu
                 </h1>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -1195,54 +984,6 @@ export function DashboardPage({
           </div>
         )}
       </Card>
-
-      {/* QUIET QUICK ACTIONS STRIP */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Button
-          variant="secondary"
-          size="md"
-          loading={microLoading === 'ram'}
-          disabled={microLoading !== null && microLoading !== 'ram'}
-          onClick={() => handleMicroAction('ram')}
-          className="h-11 justify-center"
-        >
-          <MemoryStick className="h-4 w-4 text-[var(--text-secondary)]" />
-          Oczyść RAM
-        </Button>
-        <Button
-          variant="secondary"
-          size="md"
-          loading={microLoading === 'temp'}
-          disabled={microLoading !== null && microLoading !== 'temp'}
-          onClick={() => handleMicroAction('temp')}
-          className="h-11 justify-center"
-        >
-          <Trash2 className="h-4 w-4 text-[var(--text-secondary)]" />
-          Wyczyść TEMP
-        </Button>
-        <Button
-          variant="secondary"
-          size="md"
-          loading={microLoading === 'shaders'}
-          disabled={microLoading !== null && microLoading !== 'shaders'}
-          onClick={() => handleMicroAction('shaders')}
-          className="h-11 justify-center"
-        >
-          <Layers className="h-4 w-4 text-[var(--text-secondary)]" />
-          Shadery GPU
-        </Button>
-        <Button
-          variant="secondary"
-          size="md"
-          loading={microLoading === 'dns'}
-          disabled={microLoading !== null && microLoading !== 'dns'}
-          onClick={() => handleMicroAction('dns')}
-          className="h-11 justify-center"
-        >
-          <Globe className="h-4 w-4 text-[var(--text-secondary)]" />
-          Odśwież DNS
-        </Button>
-      </div>
 
       {/* 4 SPACIOUS TELEMETRY CARDS (localized telemetry subscription) */}
       <DashboardTelemetryGrid onNavigate={onNavigate} />

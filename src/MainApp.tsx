@@ -16,7 +16,7 @@ import type {
 } from './shared/types';
 import { formatBytes } from './lib/format';
 import { DEFAULT_OVERLAY_CONFIG } from './lib/overlay-defaults';
-import { refreshTelemetry } from './lib/telemetry-store';
+import { refreshTelemetry, subscribeBoostActive } from './lib/telemetry-store';
 import {
   loadImpactStats,
   recordImpactDelta,
@@ -25,6 +25,7 @@ import {
   type ImpactStats,
   type SetupGoalId,
 } from './lib/impact-store';
+import { Dock, type DockBusy, type QuickActionId } from './components/Dock';
 import { Titlebar } from './components/Titlebar';
 import { NAV_ORDER, Sidebar, type NavSectionId } from './components/Sidebar';
 import type { PaletteActionId } from './components/CommandPalette';
@@ -123,6 +124,7 @@ export function MainApp() {
   );
 
   const [boostState, setBoostState] = useState<QuickBoostState>({ active: false });
+  const [dockBusy, setDockBusy] = useState<DockBusy | null>(null);
   const [activeProfile, setActiveProfile] = useState<ProfileId>('balanced');
 
   const [impactStats, setImpactStats] = useState<ImpactStats>(() =>
@@ -363,6 +365,119 @@ export function MainApp() {
     });
   }, []);
 
+  useEffect(
+    () =>
+      subscribeBoostActive((active) =>
+        setBoostState((prev) => (prev.active !== active ? { ...prev, active } : prev))
+      ),
+    []
+  );
+
+  const handleRevertBoost = useCallback(async () => {
+    if (!window.fpsmax?.revertQuickBoost) return;
+    setDockBusy('revert');
+    try {
+      const res = await window.fpsmax.revertQuickBoost();
+      if (res.success) {
+        setBoostState((prev) => ({ active: false, lastResult: prev.lastResult }));
+      }
+      notify(
+        res.message || 'Cofnięto zmiany optymalizacji.',
+        res.success ? 'success' : 'warning'
+      );
+      refreshTelemetry();
+    } catch (err) {
+      notify(
+        `Nie udało się cofnąć optymalizacji: ${err instanceof Error ? err.message : 'Błąd'}`,
+        'error'
+      );
+    } finally {
+      setDockBusy(null);
+    }
+  }, [notify]);
+
+  const handleQuickBoost = useCallback(async () => {
+    if (!window.fpsmax?.runQuickBoost) return;
+    setDockBusy('boost');
+    try {
+      const res = await window.fpsmax.runQuickBoost();
+      setBoostState({
+        active: res.success,
+        activatedAt: new Date().toISOString(),
+        lastResult: res,
+      });
+      if (res.success) {
+        handleRecordImpact({
+          freedBytes: res.cleanedJunkBytes,
+          ramFreedMb: Math.round(res.freedRamMb),
+          tweaksApplied: res.tweaksApplied,
+        });
+      }
+      notify(
+        res.summary ||
+          `Optymalizacja zakończona: zwolniono ${Math.round(res.freedRamMb)} MB RAM.`,
+        res.success ? 'success' : 'warning',
+        res.success ? { label: 'Cofnij', onClick: () => void handleRevertBoost() } : undefined
+      );
+      refreshTelemetry();
+    } catch (err) {
+      notify(
+        `Błąd podczas optymalizacji: ${err instanceof Error ? err.message : 'Nieznany błąd'}`,
+        'error'
+      );
+    } finally {
+      setDockBusy(null);
+    }
+  }, [handleRecordImpact, handleRevertBoost, notify]);
+
+  const handleQuickAction = useCallback(
+    async (id: QuickActionId) => {
+      const api = window.fpsmax;
+      if (!api) return;
+      setDockBusy(id);
+      try {
+        if (id === 'ram') {
+          const res = await api.boostRam();
+          if (res.success && res.freedBytes > 0) {
+            handleRecordImpact({ ramFreedMb: Math.round(res.freedBytes / (1024 * 1024)) });
+          }
+          notify(
+            res.message || `Zwolniono ${formatBytes(res.freedBytes)} pamięci RAM.`,
+            res.success ? 'success' : 'warning'
+          );
+        } else if (id === 'dns') {
+          const res = await api.flushDns();
+          notify(
+            res.message || 'Pamięć podręczna DNS została odświeżona.',
+            res.success ? 'success' : 'warning'
+          );
+        } else {
+          const res =
+            id === 'temp'
+              ? await api.cleanJunk(['user-temp', 'windows-temp'])
+              : await api.cleanShaderCache();
+          if (res.freedBytes > 0) handleRecordImpact({ freedBytes: res.freedBytes });
+          notify(
+            res.message ||
+              (id === 'temp'
+                ? `Usunięto ${formatBytes(res.freedBytes)} plików tymczasowych.`
+                : `Wyczyszczono ${formatBytes(res.freedBytes)} cache shaderów GPU.`),
+            'success'
+          );
+        }
+        refreshTelemetry();
+      } catch (err) {
+        notify(
+          `Operacja nie powiodła się: ${err instanceof Error ? err.message : 'Błąd'}`,
+          'error'
+        );
+      } finally {
+        setDockBusy(null);
+      }
+    },
+    [handleRecordImpact, notify]
+  );
+
   const handleRunPaletteAction = useCallback(
     async (actionId: PaletteActionId) => {
       if (actionId === 'smart-scan') {
@@ -382,44 +497,9 @@ export function MainApp() {
         handleNavigate('network', 'dns');
         return;
       }
-      if (actionId === 'boost-ram') {
-        try {
-          const res = await window.fpsmax?.boostRam();
-          if (res?.freedBytes) {
-            handleRecordImpact({
-              ramFreedMb: Math.round(res.freedBytes / (1024 * 1024)),
-            });
-          }
-          notify(
-            res?.message || `Zwolniono ${formatBytes(res?.freedBytes ?? 0)} RAM.`,
-            res?.success ? 'success' : 'warning'
-          );
-          refreshTelemetry();
-        } catch (err) {
-          notify(
-            `Błąd czyszczenia RAM: ${err instanceof Error ? err.message : 'Błąd'}`,
-            'error'
-          );
-        }
-        return;
-      }
-      if (actionId === 'clean-shaders') {
-        try {
-          const res = await window.fpsmax?.cleanShaderCache();
-          if (res?.freedBytes) {
-            handleRecordImpact({ freedBytes: res.freedBytes });
-          }
-          notify(
-            res?.message ||
-              `Wyczyszczono ${formatBytes(res?.freedBytes ?? 0)} shaderów GPU.`,
-            'success'
-          );
-        } catch (err) {
-          notify(
-            `Błąd czyszczenia shaderów: ${err instanceof Error ? err.message : 'Błąd'}`,
-            'error'
-          );
-        }
+      if (actionId === 'boost-ram' || actionId === 'clean-shaders') {
+        // One system operation at a time, same as the dock buttons
+        if (!dockBusy) await handleQuickAction(actionId === 'boost-ram' ? 'ram' : 'shaders');
         return;
       }
       if (actionId === 'restore-point') {
@@ -459,8 +539,9 @@ export function MainApp() {
     },
     [
       adminStatus?.isAdmin,
+      dockBusy,
       handleNavigate,
-      handleRecordImpact,
+      handleQuickAction,
       handleRequireAdmin,
       handleToggleOverlay,
       notify,
@@ -573,17 +654,14 @@ export function MainApp() {
   );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
+    <div className="ambient relative flex h-screen w-screen flex-col overflow-hidden text-[var(--text-primary)]">
       <Titlebar
         isAdmin={isAdmin || !adminStatus}
         isMaximized={isMaximized}
-        overlayVisible={overlayConfig.visible}
-        overlayHotkey={overlayHotkey}
         onMinimize={handleMinimize}
         onMaximize={handleMaximize}
         onClose={handleClose}
         onRequestAdmin={handleRequestAdmin}
-        onToggleOverlay={handleToggleOverlay}
         onOpenPalette={handleOpenPalette}
       />
 
@@ -595,7 +673,7 @@ export function MainApp() {
           onToggleCollapse={handleToggleSidebar}
         />
 
-        <main className="min-w-0 flex-1 overflow-y-auto px-10 py-8">
+        <main className="min-w-0 flex-1 overflow-y-auto px-8 [mask-image:linear-gradient(transparent,black_16px,black_calc(100%-72px),transparent_calc(100%-24px))] pb-[calc(var(--dock-space)+16px)] pt-4">
           <div className="mx-auto max-w-[1140px]">
             {activeNav === 'dashboard' && (
               <DashboardPage
@@ -605,7 +683,6 @@ export function MainApp() {
                 impactStats={impactStats}
                 smartScanTrigger={smartScanTrigger}
                 onDismissWelcome={handleDismissWelcome}
-                onBoostStateChange={setBoostState}
                 onProfileChange={setActiveProfile}
                 onNavigate={handleNavigate}
               />
@@ -682,6 +759,17 @@ export function MainApp() {
           </div>
         </main>
       </div>
+
+      <Dock
+        boostState={boostState}
+        busy={dockBusy}
+        overlayVisible={overlayConfig.visible}
+        overlayHotkey={overlayHotkey}
+        onBoost={handleQuickBoost}
+        onRevertBoost={handleRevertBoost}
+        onQuickAction={handleQuickAction}
+        onToggleOverlay={handleToggleOverlay}
+      />
 
       {/* Global Overlays & Modals (mounted & loaded on demand only) */}
       {paletteOpen && (

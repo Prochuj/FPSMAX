@@ -14,6 +14,7 @@ export interface ActionResult {
 
 export type ThemeId =
   | 'emerald-obsidian'
+  | 'cobalt'
   | 'onyx'
   | 'aurora'
   | 'ember'

@@ -182,7 +182,7 @@ export function SettingsPage({
   return (
     <div className="animate-view-enter space-y-6 pb-8">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+        <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
           Ustawienia
         </h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -344,7 +344,7 @@ export function SettingsPage({
                 className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               >
                 {hotkeys.map((key) => (
-                  <option key={key} value={key} className="bg-[#151821]">
+                  <option key={key} value={key} className="bg-[var(--bg-popover)]">
                     {key}
                   </option>
                 ))}

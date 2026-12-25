@@ -677,7 +677,7 @@ export function NetworkPage(props: ModulePageProps) {
       {/* Clean Borderless Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">
             Internet
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)] truncate">
@@ -712,7 +712,7 @@ export function NetworkPage(props: ModulePageProps) {
               aria-label="Wybierz kartę sieciową"
             >
               {adapters.map((a) => (
-                <option key={a.name} value={a.name} className="bg-[#151821] text-[var(--text-primary)]">
+                <option key={a.name} value={a.name} className="bg-[var(--bg-popover)] text-[var(--text-primary)]">
                   {a.name}
                 </option>
               ))}

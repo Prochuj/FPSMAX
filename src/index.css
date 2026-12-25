@@ -3,95 +3,139 @@
 @tailwind utilities;
 
 /*
- * FPSMAX brand: "Cobalt".
- * Flat ink ground, frosted translucent panels, one accent. No glows, no gradient washes.
+ * Look: smoked glass over a soft, out-of-focus colour field.
+ * Each theme sets its ground, three ambient colours (--amb-*) and one accent.
  */
 :root {
-  --bg-surface: rgba(255, 255, 255, 0.035);
-  --bg-elevated: rgba(255, 255, 255, 0.06);
-  --bg-hover: rgba(255, 255, 255, 0.08);
+  --bg-surface: rgba(18, 14, 18, 0.34);
+  --bg-elevated: rgba(255, 255, 255, 0.09);
+  --bg-hover: rgba(255, 255, 255, 0.1);
   /* Inset wells inside panels */
-  --bg-canvas: rgba(0, 0, 0, 0.25);
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.12);
+  --bg-canvas: rgba(0, 0, 0, 0.2);
+  /* Opaque: native <option> lists and modals */
+  --bg-popover: color-mix(in srgb, var(--bg-base) 82%, black);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
   --glass-blur: 16px;
+  --dock-space: 112px;
 }
 
 :root,
 [data-theme='emerald-obsidian'],
 [data-theme='emerald'] {
-  --bg-base: #0a0c12;
-  --accent: #5b8cff;
-  --accent-soft: #8db0ff;
-  --accent-dim: #3f6fe8;
-  /* Dark text on Cobalt: white on #5b8cff is only ~3:1 */
-  --accent-fg: #0a0c12;
-  --accent-rgb: 91, 140, 255;
-  --text-primary: #eceff5;
-  --text-secondary: #9aa2b4;
-  --text-muted: #848ca0;
+  --bg-base: #3b3230;
+  --amb-a: #6d4d38;
+  --amb-b: #59605c;
+  --amb-c: #56485b;
+  --accent: #c4b0ff;
+  --accent-soft: #dccfff;
+  --accent-dim: #a78bfa;
+  --accent-fg: #1d1530;
+  --accent-rgb: 196, 176, 255;
+  --text-primary: #fbf8f9;
+  --text-secondary: #ded7da;
+  --text-muted: #cdc5c9;
+}
+
+[data-theme='cobalt'] {
+  --bg-base: #141a28;
+  --amb-a: #23406f;
+  --amb-b: #24505c;
+  --amb-c: #35305f;
+  --accent: #7ea6ff;
+  --accent-soft: #a9c4ff;
+  --accent-dim: #5b8cff;
+  --accent-fg: #0a0f1e;
+  --accent-rgb: 126, 166, 255;
+  --text-primary: #f2f5fb;
+  --text-secondary: #c3cbdb;
+  --text-muted: #a9b2c6;
 }
 
 [data-theme='onyx'] {
-  --bg-base: #060607;
+  --bg-base: #0c0c0e;
+  --amb-a: #232327;
+  --amb-b: #1b1b1f;
+  --amb-c: #29292e;
   --accent: #e4e4e7;
   --accent-soft: #fafafa;
   --accent-dim: #a1a1aa;
   --accent-fg: #09090b;
   --accent-rgb: 228, 228, 231;
   --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #8a8a93;
+  --text-secondary: #b9b9c0;
+  --text-muted: #a0a0a9;
 }
 
 [data-theme='aurora'] {
-  --bg-base: #0b0c0e;
+  --bg-base: #1a1f1a;
+  --amb-a: #3a4a22;
+  --amb-b: #23463e;
+  --amb-c: #30363a;
   --accent: #c8f135;
   --accent-soft: #d6f76a;
   --accent-dim: #a6cc1f;
   --accent-fg: #0b0c0e;
   --accent-rgb: 200, 241, 53;
-  --text-primary: #edeef0;
-  --text-secondary: #9ea3ad;
-  --text-muted: #858b95;
+  --text-primary: #f3f5f0;
+  --text-secondary: #c5cbc2;
+  --text-muted: #abb2a8;
 }
 
 [data-theme='ember'] {
-  --bg-base: #0d0b0a;
-  --accent: #ff7a45;
-  --accent-soft: #ff9a70;
+  --bg-base: #241a17;
+  --amb-a: #6a3420;
+  --amb-b: #4e3a2a;
+  --amb-c: #472a34;
+  --accent: #ff8a5a;
+  --accent-soft: #ffab85;
   --accent-dim: #e8622c;
   --accent-fg: #1a0a03;
-  --accent-rgb: 255, 122, 69;
-  --text-primary: #f5f3f2;
-  --text-secondary: #aaa29d;
-  --text-muted: #8f8782;
+  --accent-rgb: 255, 138, 90;
+  --text-primary: #faf5f3;
+  --text-secondary: #d2c6c1;
+  --text-muted: #baada7;
 }
 
 [data-theme='glacier'] {
-  --bg-base: #0b0b10;
-  --accent: #a38bff;
-  --accent-soft: #bcabff;
+  --bg-base: #1c1930;
+  --amb-a: #45368a;
+  --amb-b: #2b3f6b;
+  --amb-c: #533260;
+  --accent: #a994ff;
+  --accent-soft: #c3b4ff;
   --accent-dim: #8a6ef5;
   --accent-fg: #0d0820;
-  --accent-rgb: 163, 139, 255;
-  --text-primary: #f1f0f7;
-  --text-secondary: #a3a1b5;
-  --text-muted: #8a889e;
+  --accent-rgb: 169, 148, 255;
+  --text-primary: #f5f3fc;
+  --text-secondary: #cac6dc;
+  --text-muted: #b1acc8;
 }
 
-/* "Glass Mode" setting: translucent panes with backdrop blur */
+/* "Glass Mode" setting: panels also blur what is behind them */
 html.glass-mode {
-  --bg-surface: rgba(255, 255, 255, 0.05);
-  --bg-elevated: rgba(255, 255, 255, 0.08);
+  --bg-surface: rgba(18, 14, 18, 0.26);
   --glass-blur: 20px;
 }
 
 /* In the components layer so Tailwind utilities passed via className still win */
 @layer components {
+  /* The field is already soft, so panels need no backdrop blur to read as frosted glass */
+  .ambient {
+    background:
+      radial-gradient(60% 75% at 30% 0%, var(--amb-a), transparent 72%),
+      radial-gradient(55% 80% at 88% 22%, var(--amb-b), transparent 74%),
+      radial-gradient(70% 70% at 62% 105%, var(--amb-a), transparent 70%),
+      radial-gradient(50% 70% at 0% 90%, var(--amb-c), transparent 75%),
+      var(--bg-base);
+  }
+
   .glass {
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 14px 32px -20px rgba(0, 0, 0, 0.55);
   }
 
   html.glass-mode .glass {
@@ -100,15 +144,32 @@ html.glass-mode {
   }
 
   .glass-strong {
-    background: rgba(19, 22, 30, 0.96);
+    background: color-mix(in srgb, var(--bg-popover) 96%, transparent);
     border: 1px solid var(--border-strong);
-    box-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 24px 56px -16px rgba(0, 0, 0, 0.7);
   }
 
   html.glass-mode .glass-strong {
-    background: rgba(19, 22, 30, 0.88);
+    background: color-mix(in srgb, var(--bg-popover) 86%, transparent);
     backdrop-filter: blur(18px) saturate(130%);
     -webkit-backdrop-filter: blur(18px) saturate(130%);
+  }
+
+  /* Page content scrolls under the dock, so this one always blurs */
+  .glass-dock {
+    background: color-mix(in srgb, var(--bg-popover) 72%, transparent);
+    border: 1px solid var(--border-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 18px 40px -16px rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(28px) saturate(150%);
+    -webkit-backdrop-filter: blur(28px) saturate(150%);
+  }
+
+  /* Selected pills and main actions: pale, lit from above */
+  .lit {
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--accent-soft) 35%, white), var(--accent-soft));
+    color: var(--accent-fg);
   }
 }
 

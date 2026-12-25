@@ -40,7 +40,7 @@ export function FpsPage(props: ModulePageProps) {
   return (
     <div className="animate-view-enter flex flex-col gap-6 pb-8">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">Płynność</h1>
+        <h1 className="text-[30px] font-bold leading-tight tracking-tight text-[var(--text-primary)]">Płynność</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
           Zobacz, ile FPS naprawdę masz i czy dana zmiana coś daje.
         </p>

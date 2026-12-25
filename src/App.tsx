@@ -8,7 +8,7 @@ export default function App() {
   return (
     <Suspense
       fallback={
-        <div className="h-screen w-screen bg-[var(--bg-base)]" aria-busy="true" />
+        <div className="ambient h-screen w-screen" aria-busy="true" />
       }
     >
       <MainApp />
