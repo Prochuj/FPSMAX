@@ -675,7 +675,7 @@ export function DashboardPage({
 
   const heroSubtitle = boostState.active
     ? boostState.lastResult
-      ? `Tryb Boost aktywny · zwolniono ${Math.round(boostState.lastResult.freedRamMb)} MB RAM i ${formatBytes(boostState.lastResult.cleanedJunkBytes)} śmieci`
+      ? `Tryb Boost aktywny · zwolniono ${Math.round(boostState.lastResult.freedRamMb)} MB RAM${boostState.lastResult.cleanedJunkBytes > 0 ? ` i ${formatBytes(boostState.lastResult.cleanedJunkBytes)} śmieci` : ''}`
       : 'Tryb Boost aktywny — wszystkie zmiany możesz cofnąć jednym kliknięciem.'
     : 'Sprawdź wydajność, wolne miejsce i ping w jednym skanie.';
 

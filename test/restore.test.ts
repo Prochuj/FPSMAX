@@ -148,6 +148,29 @@ test('boosting twice still reverts to the original state', async () => {
   assert.equal((await getQuickBoostState()).active, false);
 });
 
+test('boost does not wait for a slow TEMP cleanup', async () => {
+  const { readdir } = fs.promises;
+  let release = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  let walked = false;
+  fs.promises.readdir = (async (...args: Parameters<typeof readdir>) => {
+    walked = true;
+    await gate;
+    return readdir(...args);
+  }) as typeof readdir;
+  try {
+    const res = await Promise.race([runQuickBoost(), new Promise<null>((r) => setTimeout(r, 5000, null))]);
+    assert.ok(walked, 'cleanup was started');
+    assert.ok(res, 'boost is stuck behind the cleanup');
+    assert.match(res.summary, /w tle/);
+    assert.ok((await getQuickBoostState()).active);
+  } finally {
+    release();
+    fs.promises.readdir = readdir;
+    await revertQuickBoost();
+  }
+});
+
 test('backup is on disk before the system is touched', async () => {
   const { id } = await backups.recordBackup({ type: 'tweak', targetId: 't', label: 't', description: '', previousState: {} });
   assert.ok(fs.readFileSync(path.join(data, 'backups.json'), 'utf-8').includes(id));

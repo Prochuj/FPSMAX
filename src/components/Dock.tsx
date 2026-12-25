@@ -91,7 +91,7 @@ export const Dock = memo(function Dock({
     : !active
       ? 'Kliknij błyskawicę przed grą'
       : lastResult
-        ? `+${Math.round(lastResult.freedRamMb)} MB RAM, ${formatBytes(lastResult.cleanedJunkBytes)} z dysku`
+        ? `+${Math.round(lastResult.freedRamMb)} MB RAM${lastResult.cleanedJunkBytes > 0 ? `, ${formatBytes(lastResult.cleanedJunkBytes)} z dysku` : ''}`
         : 'Możesz go cofnąć w każdej chwili';
 
   const renderAction = ({ id, label, title: actionTitle, icon: Icon }: (typeof LEFT_ACTIONS)[number]) => (

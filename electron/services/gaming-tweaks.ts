@@ -2226,13 +2226,53 @@ Get-Process -ErrorAction SilentlyContinue | Where-Object { $skip -notcontains $_
   return Math.max(0, Math.round((afterFree - beforeFree) / (1024 * 1024)));
 }
 
+async function flushDnsForBoost(): Promise<boolean> {
+  try {
+    const { flushDns } = await import('./network-optimizer');
+    return (await flushDns()).success;
+  } catch {
+    return false;
+  }
+}
+
+async function boostRamMb(): Promise<number> {
+  try {
+    const { boostRam } = await import('./startup-processes');
+    return Math.max(0, Math.round((await boostRam()).freedBytes / (1024 * 1024)));
+  } catch {
+    return trimRamFallbackMb();
+  }
+}
+
+let tempCleanup: Promise<number> | null = null;
+
+/** One walk at a time: it can outlive the boost that started it. */
+function cleanTempForBoost(): Promise<number> {
+  tempCleanup ??= import('./disk-cleaner')
+    .then(({ cleanJunk }) => cleanJunk(['user-temp']))
+    .then((res) => res.freedBytes)
+    .catch(() => 0)
+    .finally(() => {
+      tempCleanup = null;
+    });
+  return tempCleanup;
+}
+
 export async function runQuickBoost(): Promise<QuickBoostResult> {
   await ensurePersistedStateLoaded();
   const startedAt = Date.now();
   const isAdmin = await isRunningAsAdmin();
   const details: string[] = [];
 
-  // 1. Apply safe gaming tweaks (only those not already enabled, recording backupIds for revert!)
+  // Independent of the tweaks, so they run alongside them. TEMP can hold hundreds of thousands
+  // of files (half a minute of walking), so the boost never waits for it.
+  let cleanedJunkBytes: number | null = null;
+  void cleanTempForBoost().then((bytes) => {
+    cleanedJunkBytes = bytes;
+  });
+  const sideJobs = Promise.all([flushDnsForBoost(), boostRamMb()]);
+
+  // Apply safe gaming tweaks (only those not already enabled, recording backupIds for revert!)
   const userSafeIds = [
     'game-mode',
     'disable-game-dvr',
@@ -2274,70 +2314,27 @@ export async function runQuickBoost(): Promise<QuickBoostResult> {
       : 'Wszystkie bezpieczne optymalizacje 1-Klik Boost były już aktywne.'
   );
 
-  // 2. Flush DNS cache
-  let dnsFlushed = false;
-  try {
-    const netMod = await import('./network-optimizer');
-    const netRes = await netMod.flushDns();
-    dnsFlushed = netRes.success;
-  } catch {
-    dnsFlushed = false;
-  }
-  if (!dnsFlushed) {
-    try {
-      await execFileAsync('ipconfig.exe', ['/flushdns'], {
-        timeout: 4000,
-        windowsHide: true,
-      });
-      dnsFlushed = true;
-    } catch {
-      dnsFlushed = false;
-    }
-  }
+  const [dnsFlushed, freedRamMb] = await sideJobs;
+  const freedTempBytes = cleanedJunkBytes as number | null;
   if (dnsFlushed) {
     details.push('Wyczyszczono pamięć podręczną DNS (ipconfig /flushdns).');
   }
-
-  // 3. Clean user temp files
-  let cleanedJunkBytes = 0;
-  try {
-    const diskMod = await import('./disk-cleaner');
-    const junkRes = await diskMod.cleanJunk(['user-temp']);
-    cleanedJunkBytes = junkRes.freedBytes;
-  } catch {
-    cleanedJunkBytes = 0;
-  }
-  if (cleanedJunkBytes > 0) {
-    details.push(
-      `Usunięto ${(cleanedJunkBytes / (1024 * 1024)).toFixed(1)} MB plików tymczasowych.`
-    );
-  }
-
-  // 4. Trim RAM working sets
-  let freedRamMb = 0;
-  let ramBoostSucceeded = false;
-  try {
-    const procMod = await import('./startup-processes');
-    const ramRes = await procMod.boostRam();
-    freedRamMb = Math.max(0, Math.round(ramRes.freedBytes / (1024 * 1024)));
-    ramBoostSucceeded = true;
-  } catch {
-    freedRamMb = 0;
-  }
-  if (!ramBoostSucceeded) {
-    freedRamMb = await trimRamFallbackMb();
+  if (freedTempBytes === null) {
+    details.push('Pliki tymczasowe czyszczą się dalej w tle.');
+  } else if (freedTempBytes > 0) {
+    details.push(`Usunięto ${(freedTempBytes / (1024 * 1024)).toFixed(1)} MB plików tymczasowych.`);
   }
   if (freedRamMb > 0) {
     details.push(`Zwolniono ~${freedRamMb} MB pamięci RAM z procesów tła.`);
   }
 
   const durationMs = Date.now() - startedAt;
-  const summary = `1-Klik Boost zakończony w ${(durationMs / 1000).toFixed(1)} s — ${tweaksApplied} zmian, ${freedRamMb} MB RAM, ${(cleanedJunkBytes / (1024 * 1024)).toFixed(1)} MB TEMP.`;
+  const summary = `1-Klik Boost zakończony w ${(durationMs / 1000).toFixed(1)} s — ${tweaksApplied} zmian, ${freedRamMb} MB RAM, ${freedTempBytes === null ? 'TEMP czyści się w tle' : `${(freedTempBytes / (1024 * 1024)).toFixed(1)} MB TEMP`}.`;
 
   const result: QuickBoostResult = {
     success: true,
     freedRamMb,
-    cleanedJunkBytes,
+    cleanedJunkBytes: freedTempBytes ?? 0,
     dnsFlushed,
     tweaksApplied,
     durationMs,
