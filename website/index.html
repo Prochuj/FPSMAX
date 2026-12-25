@@ -19,10 +19,10 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FPSMAX: optymalizator Windows dla graczy</title>
-<meta name="description" content="FPSMAX ustawia Windows pod gry, mierzy ping, czyści dysk i pozwala cofnąć zmiany. Pobierz na Windows 10 i 11.">
+<meta name="description" content="FPSMAX ustawia Windows pod gry, mierzy FPS i ping, czyści dysk i pozwala cofnąć zmiany. Pobierz na Windows 10 i 11.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="FPSMAX: optymalizator Windows dla graczy">
-<meta property="og:description" content="Ustawia Windows pod gry, mierzy ping, czyści dysk i pozwala cofnąć zmiany.">
+<meta property="og:description" content="Ustawia Windows pod gry, mierzy FPS i ping, czyści dysk i pozwala cofnąć zmiany.">
 <meta property="og:image" content="https://fpsmax-app.web.app/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -127,6 +127,7 @@
   .preset dl { margin: 0; display: grid; gap: 14px; }
   .preset dt { font-size: 14px; }
   .preset dd { margin: 0; font-size: 19px; font-weight: 500; overflow-wrap: anywhere; }
+  .preset dd.tip { font-size: 17px; font-weight: 400; line-height: 1.4; min-height: 7em; }
   .preset dd.o { font: 500 15px/1.5 var(--font-mono); }
 
   /* shooting range */
@@ -192,7 +193,10 @@
 
   /* motion */
   .hero__app { container-type: size; }
-  .ghost { display: none; }
+  /* the app's dock: cut out of the same screenshot, so it stays in view however low the window is cropped */
+  .dock { display: none; position: absolute; left: .94%; right: .94%; bottom: .94cqw; aspect-ratio: 157 / 11; border-radius: 1.25cqw; background: rgb(7 11 23 / .55); backdrop-filter: blur(28px) saturate(1.5); pointer-events: none; }
+  .dock img + img, .dock svg { opacity: 0; }
+  @container (min-width: 700px) { .dock { display: block; } }
   .nav__link[aria-current] { color: var(--p-accent); }
   .toast { position: fixed; z-index: 60; right: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 48px)); padding: 18px 20px; border-radius: 14px; background: #eceff5; color: #0a0c12; font-size: 16px; line-height: 1.45; box-shadow: 0 12px 50px rgb(0 0 0 / .4); }
   .boost { cursor: pointer; }
@@ -229,17 +233,11 @@
     .game:hover span { translate: 0 -3px; }
 
     /* the hero shows a Boost being clicked: three rounds, then it rests */
-    @container (min-width: 700px) and (min-aspect-ratio: 8/5) {
-      .ghost { display: block; position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 8 / 5; pointer-events: none; }
-      .ghost i { position: absolute; border-radius: 10px; opacity: 0; box-shadow: inset 0 0 0 2px #8fb3ff; background: rgb(91 140 255 / .3); animation: lit 8s 1.2s 3 both; }
-      .ghost i:nth-child(1) { left: 37.2%; top: 26.1%; width: 11.9%; height: 5.6%; --s: 0s; }
-      .ghost i:nth-child(n+2) { top: 41%; width: 18.6%; height: 5.5%; animation-name: lit; }
-      .ghost i:nth-child(2) { left: 19.7%; animation-delay: 1.6s; } .ghost i:nth-child(3) { left: 39.2%; animation-delay: 2s; }
-      .ghost i:nth-child(4) { left: 58.7%; animation-delay: 2.4s; } .ghost i:nth-child(5) { left: 78.2%; animation-delay: 2.8s; }
-      @keyframes lit { 0%, 27% { opacity: 0 } 30%, 62% { opacity: 1 } 72%, 100% { opacity: 0 } }
-      .ghost svg { position: absolute; width: 34px; height: 34px; opacity: 0; animation: cur 8s 1.2s 3 both cubic-bezier(.45,0,.2,1); }
-      @keyframes cur { 0% { left: 74%; top: 50%; opacity: 0 } 6% { left: 74%; top: 50%; opacity: 1 } 24% { left: 43%; top: 29%; scale: 1 } 27% { left: 43%; top: 29%; scale: .78 } 30% { left: 43%; top: 29%; scale: 1 } 64% { left: 47%; top: 34%; opacity: 1 } 74%, 100% { left: 60%; top: 46%; opacity: 0 } }
-    }
+    .dock img { animation: off 8s 1.2s 3 both; } .dock img + img { animation-name: lit; }
+    @keyframes lit { 0%, 27% { opacity: 0 } 30%, 78% { opacity: 1 } 84%, 100% { opacity: 0 } }
+    @keyframes off { 0%, 27% { opacity: 1 } 30%, 78% { opacity: 0 } 84%, 100% { opacity: 1 } }
+    .dock svg { position: absolute; width: 34px; height: 34px; animation: cur 8s 1.2s 3 both cubic-bezier(.45,0,.2,1); }
+    @keyframes cur { 0% { left: 68%; top: -170%; opacity: 0 } 6% { left: 68%; top: -170%; opacity: 1 } 24% { left: 50.5%; top: 52%; scale: 1 } 27% { left: 50.5%; top: 52%; scale: .78 } 30% { left: 50.5%; top: 52%; scale: 1 } 64% { left: 52%; top: 70%; opacity: 1 } 74%, 100% { left: 60%; top: -60%; opacity: 0 } }
   }
 
   @media (min-width: 640px) and (max-width: 1023px) {
@@ -281,6 +279,7 @@
       <div class="nav__item"><a class="nav__link" href="#boost">Boost</a></div>
       <div class="nav__item"><a class="nav__link" href="#tryby">Tryby</a></div>
       <div class="nav__item"><a class="nav__link" href="#skan">Skan</a></div>
+      <div class="nav__item"><a class="nav__link" href="#plynnosc">FPS</a></div>
       <div class="nav__item"><a class="nav__link" href="#ram">RAM</a></div>
       <div class="nav__item"><a class="nav__link" href="#gry">Gry</a></div>
       <div class="nav__item"><a class="nav__link" href="#strzelnica">Strzelnica</a></div>
@@ -297,11 +296,11 @@
       <div class="grid hero__head">
         <h1 id="hero-h" class="span-7">Optymalizacja komputera jednym kliknięciem</h1>
         <div class="hero__side span-5">
-          <p>FPSMAX zwalnia RAM, czyści dysk i ustawia Windows pod gry. Pobierasz 74 MB, a nowe wersje pobierają się same.</p>
+          <p>FPSMAX zwalnia RAM, czyści dysk i ustawia Windows pod gry. Pobierasz 107&nbsp;MB, a nowe wersje pobierają się same.</p>
           <div class="btn-row"><a class="btn btn--primary" href="https://github.com/Prochuj/FPSMAX/releases/latest/download/FPSMAX-Setup.exe" download>Pobierz FPSMAX<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
         </div>
       </div>
-      <div class="hero__app"><img src="img/pulpit.webp" width="2560" height="1600" fetchpriority="high" alt="Pulpit FPSMAX: ocena komputera 86 na 100 oraz obciążenie procesora, pamięci, karty graficznej i ping"><div class="ghost" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><svg viewBox="0 0 24 24"><path fill="#fff" stroke="#0a0c12" stroke-width="1.4" stroke-linejoin="round" d="M4 2.5 20 11l-7 2.1L9.6 20z"/></svg></div></div>
+      <div class="hero__app"><img src="img/pulpit.webp" width="2560" height="1600" fetchpriority="high" alt="Pulpit FPSMAX: ocena komputera 86 na 100 płynność ostatniej gry oraz obciążenie procesora, pamięci, karty graficznej i ping"><div class="dock" aria-hidden="true"><img src="img/dok.webp" width="2512" height="176" alt=""><img src="img/dok-on.webp" width="2512" height="176" alt=""><svg viewBox="0 0 24 24"><path fill="#fff" stroke="#0a0c12" stroke-width="1.4" stroke-linejoin="round" d="M4 2.5 20 11l-7 2.1L9.6 20z"/></svg></div></div>
     </div></div>
   </section>
 
@@ -327,7 +326,7 @@
       <div class="section-head"><h2 id="tryby-h">Trzy tryby pracy komputera</h2></div>
       <fieldset class="modes fill" aria-label="Tryb pracy">
         <label class="mode" style="--m:#739eff"><input type="radio" name="m" checked><b>Gry</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Gry"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="100 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
-          <dl><div><dt>Plan zasilania</dt><dd>Najwyższa wydajność</dd></div><div><dt>Ustawienia Windows</dt><dd>31</dd></div><div><dt>Co robi</dt><dd>Cała moc idzie w grę</dd></div></dl></label>
+          <dl><div><dt>Plan zasilania</dt><dd>Najwyższa wydajność</dd></div><div><dt>Ustawienia Windows</dt><dd>22</dd></div><div><dt>Co robi</dt><dd>Cała moc idzie w grę</dd></div></dl></label>
         <label class="mode" style="--m:#eceff5"><input type="radio" name="m"><b>Zbalansowany</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Zbalansowany"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="60 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
           <dl><div><dt>Plan zasilania</dt><dd>Zrównoważony</dd></div><div><dt>Ustawienia Windows</dt><dd>13</dd></div><div><dt>Co robi</dt><dd>Moc do gier, zwykły Windows</dd></div></dl></label>
         <label class="mode" style="--m:#8fd6b4"><input type="radio" name="m"><b>Oszczędzanie</b><svg viewBox="0 0 200 116" role="img" aria-label="Poziom mocy w trybie Oszczędzanie"><g fill="none" stroke="currentColor" stroke-width="22"><path stroke-opacity=".18" d="M16 104a84 84 0 0 1 168 0"/><path pathLength="100" stroke-dasharray="28 200" d="M16 104a84 84 0 0 1 168 0"/></g></svg>
@@ -340,6 +339,13 @@
     <div class="wrap">
       <div class="section-head rh"><div class="skh"><h2 id="skan-h">Inteligentny Skan całego komputera</h2><p>Sprawdza wydajność, dysk, ping i ustawienia. Ty zaznaczasz, co poprawić.</p></div><div class="bgo"><span id="s-s" role="status"></span><button class="btn btn--primary" type="button" id="s-go">Pokaż skan</button></div></div>
       <div class="fill shotframe" id="scan"><picture><source media="(max-width: 639px)" srcset="img/skan-tel.webp" width="760" height="1103"><img src="img/skan.webp" width="2400" height="1300" loading="lazy" alt="Wyniki Inteligentnego Skanu: miejsce do odzyskania, zalecane optymalizacje oraz pamięć RAM i DNS"></picture><div class="scan__veil"></div><div class="scan__beam"></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="plynnosc" aria-labelledby="plynnosc-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="plynnosc-h">Zobacz, ile FPS masz naprawdę</h2><p>Mierzy płynność podczas gry i pokazuje, co ją ogranicza. Testem A/B sprawdzisz, czy dana zmiana coś daje. Na obrazie przykładowy pomiar.</p></div>
+      <div class="fill shotframe"><img src="img/plynnosc.webp" width="2224" height="960" loading="lazy" alt="Pomiar FPS na żywo: średnia, 1% low, czas klatki, zajętość karty graficznej i wykres z ostatniej minuty"></div>
     </div>
   </section>
 
@@ -356,30 +362,30 @@
       <div class="section-head"><h2 id="gry-h">Gotowe ustawienia dla 20 gier</h2></div>
       <div class="grid" id="gf">
         <fieldset class="games span-7" aria-label="Gra">
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -novid -nojoy +fps_max 0 -noreflex" checked><span>Counter-Strike 2</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="Bez zmian"><span>VALORANT</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES -NOSPLASH -PREFERREDPROCESSOR 4"><span>Fortnite</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="Bez zmian"><span>League of Legends</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="+fps_max unlimited -novid -high -forcenovsync"><span>Apex Legends</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -noInGameDOF -ignoreDifferentVideoCard"><span>GTA V i FiveM</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="Bez zmian"><span>Minecraft</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="Bez zmian"><span>Roblox</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high"><span>Rainbow Six Siege</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="-high -gc.buffer 2048 -graphics.vm_fov_scale false"><span>Rust</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="Bez zmian"><span>Overwatch 2</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="--launcher-skip"><span>Cyberpunk 2077</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES -malloc=system"><span>PUBG</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -nomovie"><span>Rocket League</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="Bez zmian"><span>Warzone</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wydajnościowe" data-o="Bez zmian"><span>Escape from Tarkov</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-USEALLAVAILABLECORES"><span>Marvel Rivals</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie" data-o="-high -novid -map dota"><span>Dota 2</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Wszystkie" data-o="--use-d3d11"><span>Helldivers 2</span></label>
-          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Wszystkie oprócz pierwszego" data-o="-high -novid"><span>Deadlock</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="CS2 najmocniej obciąża procesor. Zostaw włączony NVIDIA Reflex i ustaw limit FPS tuż pod odświeżaniem, jeśli używasz G-Sync lub FreeSync." data-o="+fps_max 0" checked><span>Counter-Strike 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Vanguard wymaga Secure Boot i TPM 2.0. FPS ogranicza tu zwykle procesor i szybkość pamięci RAM." data-o="Bez zmian"><span>VALORANT</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Tryb Performance daje największy przyrost FPS w ustawieniach gry. Po aktualizacji pierwsze mecze mogą przycinać, bo gra buduje shadery." data-o="Bez zmian"><span>Fortnite</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Gra zależy głównie od jednego rdzenia procesora. Zamknięcie ciężkich programów w tle pomaga na słabszych komputerach." data-o="Bez zmian"><span>League of Legends</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Limit +fps_max unlimited usuwa domyślny limit klatek. Sprawdź test A/B, bo zbyt wysoki limit potrafi pogorszyć 1% low." data-o="+fps_max unlimited"><span>Apex Legends</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Na serwerach RP najwięcej pamięci zabierają skrypty i tekstury serwera. Wyłącz rozszerzone odległości w ustawieniach gry." data-o="Bez zmian"><span>GTA V i FiveM</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Największy zysk daje mniejsza odległość renderowania i mod Sodium. W Javie sprawdź też przydział pamięci." data-o="Bez zmian"><span>Minecraft</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Ustaw limit klatek w ustawieniach gry na wartość odświeżania monitora." data-o="Bez zmian"><span>Roblox</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Nakładki innych programów potrafią pogarszać 1% low. Wyłącz te, których nie używasz." data-o="Bez zmian"><span>Rainbow Six Siege</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Większy bufor GC zmniejsza częstotliwość przycięć, ale zajmuje więcej RAM. Ustaw 2048 przy co najmniej 16 GB." data-o="-gc.buffer 2048"><span>Rust</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Włącz NVIDIA Reflex lub „Zmniejsz buforowanie” w ustawieniach grafiki." data-o="Bez zmian"><span>Overwatch 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="--launcher-skip pomija REDlauncher. Frame Generation wymaga włączonego planowania GPU (HAGS)." data-o="--launcher-skip"><span>Cyberpunk 2077</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Spadki przy lądowaniu wynikają głównie z doczytywania mapy. Zainstaluj grę na SSD." data-o="Bez zmian"><span>PUBG</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="-nomovie pomija filmy startowe. Gra działa równo, gdy FPS stale przekracza odświeżanie monitora." data-o="-nomovie"><span>Rocket League</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Po aktualizacji gry lub sterownika poczekaj w menu, aż skończy się kompilacja shaderów." data-o="Bez zmian"><span>Warzone</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Gra zużywa bardzo dużo RAM, szczególnie na Streets. Przy 16 GB zamknij przeglądarkę przed rajdem." data-o="Bez zmian"><span>Escape from Tarkov</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Kompilacja shaderów po aktualizacji powoduje przycięcia w pierwszych meczach. Potem powinny ustąpić." data-o="Bez zmian"><span>Marvel Rivals</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="-map dota ładuje mapę od razu przy starcie, więc pierwszy mecz wczytuje się szybciej." data-o="-novid -map dota"><span>Dota 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Powyżej normalnego" data-a="Tryb DX11 na części kart działa równiej, na innych wolniej. Sprawdź go testem A/B." data-o="--use-d3d11"><span>Helldivers 2</span></label>
+          <label class="game"><input type="radio" name="g" data-p="Wysoki" data-a="Gra jest rozwijana i wydajność zmienia się z aktualizacjami. Porównuj wyniki z tej samej wersji." data-o="-novid"><span>Deadlock</span></label>
         </fieldset>
         <div class="preset span-5" aria-live="polite">
           <h3 id="g-n">Counter-Strike 2</h3>
-          <dl><div><dt>Priorytet procesu</dt><dd id="g-p">Wysoki</dd></div><div><dt>Rdzenie procesora</dt><dd id="g-a">Wszystkie oprócz pierwszego</dd></div><div><dt>Opcje startowe</dt><dd id="g-o" class="o">-high -novid -nojoy +fps_max 0 -noreflex</dd></div></dl>
+          <dl><div><dt>Priorytet procesu</dt><dd id="g-p">Wysoki</dd></div><div><dt>Opcje startowe</dt><dd id="g-o" class="o">+fps_max 0</dd></div><div><dt>Wskazówka</dt><dd id="g-a" class="tip">CS2 najmocniej obciąża procesor. Zostaw włączony NVIDIA Reflex i ustaw limit FPS tuż pod odświeżaniem, jeśli używasz G-Sync lub FreeSync.</dd></div></dl>
         </div>
       </div>
     </div>
@@ -445,7 +451,7 @@
       <div class="section-head"><h2 id="pytania-h">Pytania przed pobraniem</h2></div>
       <div class="faq">
         <div class="faq__item"><h3>Dlaczego Windows ostrzega przed plikiem?</h3><p>FPSMAX nie ma jeszcze podpisu cyfrowego, więc SmartScreen go nie zna. Kliknij „Więcej informacji”, potem „Uruchom mimo to”.</p></div>
-        <div class="faq__item"><h3>Czy potrzebuję konta administratora?</h3><p>Do podglądu i czyszczenia nie. Zmiany DNS, usług i część ustawień Windows go wymagają.</p></div>
+        <div class="faq__item"><h3>Czy potrzebuję konta administratora?</h3><p>Tak. FPSMAX zawsze działa jako administrator, więc Windows zapyta o zgodę przy starcie. Gry uruchamia już bez tych uprawnień.</p></div>
         <div class="faq__item"><h3>Czego nie da się cofnąć?</h3><p>Plików usuniętych podczas czyszczenia i odinstalowanych programów. FPSMAX pyta, zanim coś usunie.</p></div>
         <div class="faq__item"><h3>Czy celownika można używać w każdej grze?</h3><p>Sprawdź regulamin gry. Część turniejów i trybów rankingowych zabrania nakładek.</p></div>
       </div>
@@ -457,12 +463,12 @@
   <div class="wrap">
     <div class="closing__cta close--word">
       <div class="section-head--split dl">
-        <div><h2 id="close-h">Pobierz FPSMAX na Windows</h2><p class="t-lead">Wersja 1.1.0 dla Windows 10 i 11 (64-bit), 74 MB.</p></div>
+        <div><h2 id="close-h">Pobierz FPSMAX na Windows</h2><p class="t-lead">Wersja 2.0.3 dla Windows 10 i 11 (64-bit), 107&nbsp;MB.</p></div>
         <a class="btn btn--primary btn--xl" href="https://github.com/Prochuj/FPSMAX/releases/latest/download/FPSMAX-Setup.exe" download>Pobierz FPSMAX<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
       </div>
       <p class="close__word" aria-hidden="true"><svg id="word" viewBox="0 0 131 22"><path fill="currentColor" fill-rule="evenodd" d="M0 0H16V4.6H4.8V8.4H14.2V13H4.8V22H0Z"/><path fill="currentColor" fill-rule="evenodd" d="M20 0H30A7.6 7.6 0 0 1 30 15.2H24.8V22H20ZM24.8 4.5V10.7H29.8A3.1 3.1 0 0 0 29.8 4.5Z"/><path fill="currentColor" fill-rule="evenodd" d="M57 0V4.6H47.3A2 2 0 0 0 47.3 8.6H51.3A6.7 6.7 0 0 1 51.3 22H41V17.4H51A2.1 2.1 0 0 0 51 13.2H47.2A6.6 6.6 0 0 1 47.2 0Z"/><path fill="currentColor" fill-rule="evenodd" d="M62 22V0H67.2L73.5 10.5L79.8 0H85V22H80.3V8.2L75.2 16.6H71.8L66.7 8.2V22Z"/><path fill="currentColor" fill-rule="evenodd" d="M88.4 22L96.4 0H102L110 22H104.9L103.3 17.4H95.1L93.5 22ZM96.6 13.1H101.8L99.2 5.5Z"/><path fill="currentColor" fill-rule="evenodd" d="M111.2 0H116.8L120.9 6.9L125 0H130.4L123.7 10.8L130.7 22H125.1L120.8 14.8L116.5 22H111L117.9 10.9Z"/></svg></p>
     </div>
-    <div class="closing__links"><div class="footer__legal dl"><span>&copy; 2026 FPSMAX</span><code>SHA-256: f6184b11bd1691e1dedb667911f09cf051549a4f2f30937a813d3d8c665bba1c</code></div></div>
+    <div class="closing__links"><div class="footer__legal dl"><span>&copy; 2026 FPSMAX</span><code>SHA-256: af3052d3f6f3cc7c864d595d0ae27af263f2c86d10636f34c10492545b1c5c9e</code></div></div>
     <div class="toast" id="toast" role="status" hidden></div>
   </div>
 </footer>
