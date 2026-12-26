@@ -464,26 +464,19 @@ async function readAmdAdapters(): Promise<{ key: string; ulps: RegValue | undefi
 }
 
 async function readMemoryCompression(): Promise<boolean> {
-  const out = await wmiCall<{ CmdletOutput?: { MemoryCompression?: boolean } }>(
+  const out = await wmiCall<{ cmdletOutput?: { MemoryCompression?: boolean } }>(
     'root\\Microsoft\\Windows\\PS_MMAgent',
     'PS_MMAgent',
     'Get'
   );
-  const on = out?.CmdletOutput?.MemoryCompression;
+  const on = out?.cmdletOutput?.MemoryCompression;
   if (typeof on !== 'boolean') throw new Error('PS_MMAgent nie podał stanu kompresji pamięci.');
   return on;
 }
 
-/** Asks the engine directly: getTelemetryTasks() may answer from a cache older than the last change. */
+/** Not getTelemetryTasks(): its cache may be older than the last change. */
 async function readTelemetryTaskStates(): Promise<Record<string, string>> {
-  try {
-    return await engine.call<Record<string, string>>('task_states', {
-      paths: TELEMETRY_TASKS_CATALOG.map((t) => t.path),
-    });
-  } catch {
-    const { getTelemetryTasks } = await import('./startup-processes');
-    return Object.fromEntries((await getTelemetryTasks()).map((t) => [t.path, t.state]));
-  }
+  return engine.call('task_states', { paths: TELEMETRY_TASKS_CATALOG.map((t) => t.path) });
 }
 
 async function hibernationFileExists(): Promise<boolean> {

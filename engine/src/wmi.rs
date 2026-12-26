@@ -1,9 +1,9 @@
 //! WMI in-process: what Get-Cim* and most Get-Net* cmdlets do, without starting PowerShell.
+use crate::system::Com;
 use serde_json::{Map, Value, json};
 use std::ffi::c_void;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize,
-    EOAC_NONE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IMPERSONATE,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayGetVartype};
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
@@ -22,20 +22,6 @@ const ROW_TIMEOUT_MS: i32 = 10_000;
 
 fn text(e: windows::core::Error) -> String {
     format!("{} ({:#010x})", e.message(), e.code().0)
-}
-
-/// Declare before any COM object: locals drop in reverse order.
-struct Com;
-impl Com {
-    fn new() -> Self {
-        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Com
-    }
-}
-impl Drop for Com {
-    fn drop(&mut self) {
-        unsafe { CoUninitialize() }
-    }
 }
 
 /// Needed on every proxy, and on the interface itself: its IUnknown from cast() is a separate proxy.

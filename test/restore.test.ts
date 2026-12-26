@@ -241,3 +241,20 @@ test('icon fallback picks the exe named like the program, not its uninstaller', 
   assert.equal(findMainExe({ name: 'Other', installLocation }), path.join(installLocation, 'FooPlayer.exe'), 'the only one left');
   assert.equal(findMainExe({ name: 'Foo Player', installLocation: '' }), '');
 });
+
+test('memory compression state is read from the field Windows really uses', async () => {
+  const { getTweaks } = await import('../electron/services/gaming-tweaks');
+  const real = engine.call;
+  for (const on of [true, false]) {
+    fakeEngine((cmd) => {
+      if (cmd === 'reg') return Array(60).fill(null);
+      if (cmd === 'wmi_call') return { cmdletOutput: { MemoryCompression: on }, ReturnValue: 0 };
+      return cmd === 'wmi' ? [] : {};
+    });
+    invalidateTweaksCache();
+    const tweak = (await getTweaks()).find((t) => t.id === 'disable-ram-compression');
+    assert.equal(tweak?.enabled, !on);
+  }
+  engine.call = real;
+  invalidateTweaksCache();
+});

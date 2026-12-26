@@ -14,6 +14,7 @@ mod process;
 mod reg;
 mod shell;
 mod stats;
+mod system;
 mod wmi;
 
 use process::Proc;
@@ -40,6 +41,15 @@ enum Cmd {
     IsAdmin,
     RecycleBin,
     EmptyRecycleBin,
+    /// Processes with load, memory, priority and path.
+    ProcessDetails,
+    Kill { targets: Vec<Proc> },
+    /// Trims background programs and, as administrator, the standby list.
+    BoostRam { skip: u32, protected: Vec<String> },
+    Services { names: Vec<String> },
+    Startup,
+    TaskStates { paths: Vec<String> },
+    Packages,
     Windows,
     Displays,
     Icons { files: Vec<(String, i32)> },
@@ -60,6 +70,7 @@ enum Cmd {
 #[derive(Default)]
 struct Engine {
     suspended: Mutex<Vec<Proc>>,
+    sample: Mutex<Option<process::Sample>>,
     sensors: Mutex<Option<gpu::Sensors>>,
     monitor: Mutex<Option<fps::Monitor>>,
     overlay: Mutex<Option<Sender<overlay::Msg>>>,
@@ -119,6 +130,19 @@ impl Engine {
             Cmd::IsAdmin => json!(shell::is_admin()),
             Cmd::RecycleBin => json!(shell::bin()?),
             Cmd::EmptyRecycleBin => json!(shell::empty_bin()?),
+            Cmd::ProcessDetails => json!(process::details(&mut self.sample.lock().unwrap())?),
+            Cmd::Kill { targets } => {
+                let (killed, failed) = process::kill(&targets);
+                json!({ "killed": killed, "failed": failed })
+            }
+            Cmd::BoostRam { skip, protected } => {
+                let (trimmed, freed) = process::trim(skip, &protected, 8 << 20);
+                json!({ "trimmed": trimmed, "freedBytes": freed, "standbyFreedBytes": process::purge_standby() })
+            }
+            Cmd::Services { names } => json!(system::services(&names)?),
+            Cmd::Startup => json!({ "run": system::run_entries(), "tasks": system::logon_tasks()? }),
+            Cmd::TaskStates { paths } => json!(system::task_states(&paths)?),
+            Cmd::Packages => json!(system::packages()?),
             Cmd::Windows => json!(process::windows()),
             Cmd::Displays => json!(display::list()),
             Cmd::Icons { files } => {
@@ -138,7 +162,7 @@ impl Engine {
                     "error": priority.and_then(Result::err).or(cores.and_then(Result::err)),
                 })
             }
-            Cmd::Trim { skip, protected } => json!(process::trim(skip, &protected)),
+            Cmd::Trim { skip, protected } => json!(process::trim(skip, &protected, 40 << 20).0),
             Cmd::Suspend { targets } => {
                 let done = process::suspend(&targets);
                 self.suspended.lock().unwrap().extend(done.iter().cloned());

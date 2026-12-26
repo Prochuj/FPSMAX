@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -112,6 +112,145 @@ function normalizePriorityValue(priority: string): ProcessPriorityLevel {
   return 'normal';
 }
 
+/** Repeats `poll` while `active` and the window is visible, never two at a time. */
+function usePoll(active: boolean, ms: number, poll: () => Promise<void>): void {
+  useEffect(() => {
+    if (!active) return;
+    let inFlight = false;
+    const run = async () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      // The next round tries again, so a single failure needs no message
+      await poll().catch(() => undefined);
+      inFlight = false;
+    };
+    const id = window.setInterval(run, ms);
+    document.addEventListener('visibilitychange', run);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', run);
+    };
+  }, [active, ms, poll]);
+}
+
+interface ProcessRowProps {
+  proc: ProcessInfo;
+  isBusy: boolean;
+  onSetPriority: (proc: ProcessInfo, level: ProcessPriorityLevel) => void;
+  onToggleSuspend: (proc: ProcessInfo) => void;
+  onKill: (proc: ProcessInfo) => void;
+}
+
+// Every refresh brings new objects, but most rows show the same values as before
+const sameRow = (a: ProcessRowProps, b: ProcessRowProps): boolean =>
+  a.isBusy === b.isBusy &&
+  a.onSetPriority === b.onSetPriority &&
+  a.onToggleSuspend === b.onToggleSuspend &&
+  a.onKill === b.onKill &&
+  (Object.keys({ ...a.proc, ...b.proc }) as (keyof ProcessInfo)[]).every(
+    (key) => a.proc[key] === b.proc[key]
+  );
+
+const ProcessRow = memo(function ProcessRow({
+  proc,
+  isBusy,
+  onSetPriority,
+  onToggleSuspend,
+  onKill,
+}: ProcessRowProps) {
+  const isProtected = proc.isSystem || !proc.canKill;
+
+  return (
+    <tr
+            className="hover:bg-white/[0.02] transition-colors"
+      title={`PID: ${proc.pid}${proc.path ? ` • ${proc.path}` : ''}`}
+    >
+      <td className="py-3.5 px-5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="font-medium text-[var(--text-primary)] truncate max-w-[220px]">
+            {proc.name}
+          </span>
+          {isProtected && (
+            <Badge tone="info">
+              <span className="inline-flex items-center gap-1">
+                <Lock className="h-3 w-3" />
+                Chroniony
+              </span>
+            </Badge>
+          )}
+          {proc.suspended && (
+            <Badge tone="warning">Wstrzymany</Badge>
+          )}
+        </div>
+      </td>
+      <td className="py-3.5 px-4 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
+        {formatBytes(proc.memoryBytes)}
+      </td>
+      <td className="py-3.5 px-4 text-right font-mono tabular-nums text-[var(--text-primary)] whitespace-nowrap">
+        {proc.cpuPercent.toFixed(1)}%
+      </td>
+      <td className="py-3.5 px-4 whitespace-nowrap">
+        {isProtected ? (
+          <span className="text-sm text-[var(--text-muted)]">System</span>
+        ) : (
+          <select
+            value={normalizePriorityValue(proc.priority)}
+            disabled={isBusy}
+            onChange={(e) =>
+              onSetPriority(
+                proc,
+                e.target.value as ProcessPriorityLevel
+              )
+            }
+            className="rounded-lg border border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-black/35 px-2.5 py-1.5 text-sm text-[var(--text-primary)] focus:border-[rgba(var(--accent-rgb),0.55)] focus:outline-none"
+          >
+            <option value="normal" className="bg-[var(--bg-popover)]">
+              Normalny
+            </option>
+            <option value="above_normal" className="bg-[var(--bg-popover)]">
+              Powyżej norm.
+            </option>
+            <option value="high" className="bg-[var(--bg-popover)]">
+              Wysoki
+            </option>
+          </select>
+        )}
+      </td>
+      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+        <div className="inline-flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={isProtected || isBusy}
+            onClick={() => onToggleSuspend(proc)}
+          >
+            {proc.suspended ? (
+              <>
+                <Play className="h-4 w-4 text-[var(--accent)]" />
+                Wznów
+              </>
+            ) : (
+              <>
+                <Pause className="h-4 w-4" />
+                Wstrzymaj
+              </>
+            )}
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={isProtected || isBusy}
+            onClick={() => onKill(proc)}
+          >
+            <XCircle className="h-4 w-4" />
+            Zakończ
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+}, sameRow);
+
 export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
   const {
     isAdmin,
@@ -152,6 +291,8 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
   const [processesLoading, setProcessesLoading] = useState(false);
   const [processSearch, setProcessSearch] = useState('');
   const [processSort, setProcessSort] = useState<'memory' | 'cpu'>('memory');
+  const processTable = useRef<HTMLTableSectionElement>(null);
+  const processOrder = useRef<{ view: string; pids: number[] }>({ view: '', pids: [] });
   const [boostingRam, setBoostingRam] = useState(false);
   const [lastRamBoost, setLastRamBoost] = useState<RamBoostResult | null>(null);
   const [busyPid, setBusyPid] = useState<number | null>(null);
@@ -229,13 +370,14 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
     try {
       const list = await window.fpsmax.getProcesses();
       setProcesses(list);
-      setProcessesLoaded(true);
     } catch (err) {
       onNotify(
         `Błąd wczytywania listy procesów: ${err instanceof Error ? err.message : 'Błąd'}`,
         'error'
       );
     } finally {
+      // Also after a failure, or the effect below would retry in a tight loop
+      setProcessesLoaded(true);
       setProcessesLoading(false);
     }
   }, [onNotify]);
@@ -246,7 +388,6 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
       try {
         const list = await window.fpsmax.getBackgroundCleanupTargets();
         setCleanupTargets(list);
-        setCleanupLoaded(true);
         setSelectedCleanupNames((prev) => {
           const available = new Set(list.map((t) => t.name));
           if (preserveSelection) {
@@ -260,6 +401,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
           'error'
         );
       } finally {
+        setCleanupLoaded(true);
         setCleanupLoading(false);
       }
     },
@@ -373,59 +515,13 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
     loadHardware,
   ]);
 
-  useEffect(() => {
-    if (activeTab !== 'hardware') return;
-    let active = true;
-    let inFlight = false;
-    let id: number | null = null;
-
-    const pollGpu = async () => {
-      if (!active || inFlight || document.hidden) return;
-      inFlight = true;
-      try {
-        const gpus = await window.fpsmax.getGpuStats();
-        if (active) setGpuStats(gpus);
-      } catch {
-        // silent poll failure
-      } finally {
-        inFlight = false;
-      }
-    };
-
-    const start = () => {
-      if (document.hidden) return;
-      if (id === null) {
-        id = window.setInterval(() => {
-          void pollGpu();
-        }, 3000);
-      }
-    };
-
-    const stop = () => {
-      if (id !== null) {
-        window.clearInterval(id);
-        id = null;
-      }
-    };
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        void pollGpu();
-        start();
-      }
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    start();
-
-    return () => {
-      active = false;
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [activeTab]);
+  const pollGpu = useCallback(async () => setGpuStats(await window.fpsmax.getGpuStats()), []);
+  const pollProcesses = useCallback(
+    async () => setProcesses(await window.fpsmax.getProcesses()),
+    []
+  );
+  usePoll(activeTab === 'hardware', 3000, pollGpu);
+  usePoll(activeTab === 'processes' && processesLoaded, 2000, pollProcesses);
 
   // --- Handlers ---
 
@@ -568,7 +664,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
     }
   };
 
-  const handleToggleSuspendProcess = async (proc: ProcessInfo) => {
+  const handleToggleSuspendProcess = useCallback(async (proc: ProcessInfo) => {
     setBusyPid(proc.pid);
     try {
       const res = proc.suspended
@@ -590,9 +686,9 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
     } finally {
       setBusyPid(null);
     }
-  };
+  }, [onNotify]);
 
-  const handleSetPriority = async (proc: ProcessInfo, level: ProcessPriorityLevel) => {
+  const handleSetPriority = useCallback(async (proc: ProcessInfo, level: ProcessPriorityLevel) => {
     setBusyPid(proc.pid);
     try {
       const res = await window.fpsmax.setProcessPriority(proc.pid, level);
@@ -610,7 +706,7 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
     } finally {
       setBusyPid(null);
     }
-  };
+  }, [onNotify]);
 
   const handleChangeServiceStartType = async (
     service: WindowsServiceInfo,
@@ -741,11 +837,23 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
             String(p.pid).includes(q)
         )
       : processes;
-    return [...list].sort((a, b) =>
+    const sorted = [...list].sort((a, b) =>
       processSort === 'memory'
         ? b.memoryBytes - a.memoryBytes
         : b.cpuPercent - a.cpuPercent
     );
+
+    // A live refresh must not move another process under the cursor or an open priority list
+    const view = `${processSort}|${q}`;
+    const table = processTable.current;
+    const inUse = table?.matches(':hover') || table?.querySelector('select:focus');
+    const { view: lastView, pids } = processOrder.current;
+    if (inUse && view === lastView) {
+      const place = new Map(pids.map((pid, i) => [pid, i]));
+      sorted.sort((a, b) => (place.get(a.pid) ?? Infinity) - (place.get(b.pid) ?? Infinity) || 0);
+    }
+    processOrder.current = { view, pids: sorted.map((p) => p.pid) };
+    return sorted;
   }, [processes, processSearch, processSort]);
 
   // Top 3 non-protected RAM hogs
@@ -1218,102 +1326,20 @@ export function SystemPage(props: ModulePageProps & { only?: 'debloat' }) {
                       <th className="py-3.5 px-5 font-medium text-right">Akcje</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle,rgba(255,255,255,0.05))] text-sm">
-                    {filteredProcesses.slice(0, 80).map((proc) => {
-                      const isProtected = proc.isSystem || !proc.canKill;
-                      const isBusy = busyPid === proc.pid;
-
-                      return (
-                        <tr
-                          key={proc.pid}
-                          className="hover:bg-white/[0.02] transition-colors"
-                          title={`PID: ${proc.pid}${proc.path ? ` • ${proc.path}` : ''}`}
-                        >
-                          <td className="py-3.5 px-5">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="font-medium text-[var(--text-primary)] truncate max-w-[220px]">
-                                {proc.name}
-                              </span>
-                              {isProtected && (
-                                <Badge tone="info">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Lock className="h-3 w-3" />
-                                    Chroniony
-                                  </span>
-                                </Badge>
-                              )}
-                              {proc.suspended && (
-                                <Badge tone="warning">Wstrzymany</Badge>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-                            {formatBytes(proc.memoryBytes)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-                            {proc.cpuPercent.toFixed(1)}%
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            {isProtected ? (
-                              <span className="text-sm text-[var(--text-muted)]">System</span>
-                            ) : (
-                              <select
-                                value={normalizePriorityValue(proc.priority)}
-                                disabled={isBusy}
-                                onChange={(e) =>
-                                  handleSetPriority(
-                                    proc,
-                                    e.target.value as ProcessPriorityLevel
-                                  )
-                                }
-                                className="rounded-lg border border-[var(--border-subtle,rgba(255,255,255,0.08))] bg-black/35 px-2.5 py-1.5 text-sm text-[var(--text-primary)] focus:border-[rgba(var(--accent-rgb),0.55)] focus:outline-none"
-                              >
-                                <option value="normal" className="bg-[var(--bg-popover)]">
-                                  Normalny
-                                </option>
-                                <option value="above_normal" className="bg-[var(--bg-popover)]">
-                                  Powyżej norm.
-                                </option>
-                                <option value="high" className="bg-[var(--bg-popover)]">
-                                  Wysoki
-                                </option>
-                              </select>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={isProtected || isBusy}
-                                onClick={() => handleToggleSuspendProcess(proc)}
-                              >
-                                {proc.suspended ? (
-                                  <>
-                                    <Play className="h-4 w-4 text-[var(--accent)]" />
-                                    Wznów
-                                  </>
-                                ) : (
-                                  <>
-                                    <Pause className="h-4 w-4" />
-                                    Wstrzymaj
-                                  </>
-                                )}
-                              </Button>
-                              <Button
-                                variant="danger"
-                                size="sm"
-                                disabled={isProtected || isBusy}
-                                onClick={() => setPendingKillProc(proc)}
-                              >
-                                <XCircle className="h-4 w-4" />
-                                Zakończ
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                  <tbody
+                    ref={processTable}
+                    className="divide-y divide-[var(--border-subtle,rgba(255,255,255,0.05))] text-sm"
+                  >
+                    {filteredProcesses.slice(0, 80).map((proc) => (
+                      <ProcessRow
+                        key={proc.pid}
+                        proc={proc}
+                        isBusy={busyPid === proc.pid}
+                        onSetPriority={handleSetPriority}
+                        onToggleSuspend={handleToggleSuspendProcess}
+                        onKill={setPendingKillProc}
+                      />
+                    ))}
                   </tbody>
                 </table>
               </div>

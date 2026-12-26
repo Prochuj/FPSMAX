@@ -725,7 +725,7 @@ function createSystemTray(): void {
         {
           label: 'Wyczyść pamięć RAM',
           click: () => {
-            void boostRam();
+            void boostRam().catch(() => undefined);
           },
         },
         {
