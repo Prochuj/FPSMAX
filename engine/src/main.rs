@@ -11,7 +11,10 @@ mod gpu;
 mod icon;
 mod overlay;
 mod process;
+mod reg;
+mod shell;
 mod stats;
+mod wmi;
 
 use process::Proc;
 use serde::Deserialize;
@@ -29,6 +32,14 @@ use windows::core::{s, w};
 enum Cmd {
     Info,
     Processes,
+    /// Registry keys with their values.
+    Reg { keys: Vec<reg::Wanted> },
+    Wmi { namespace: String, query: String },
+    /// Output of a static WMI method without arguments.
+    WmiCall { namespace: String, class: String, method: String },
+    IsAdmin,
+    RecycleBin,
+    EmptyRecycleBin,
     Windows,
     Displays,
     Icons { files: Vec<(String, i32)> },
@@ -102,6 +113,12 @@ impl Engine {
                 })
             }
             Cmd::Processes => json!(process::list()),
+            Cmd::Reg { keys } => json!(reg::read(&keys)),
+            Cmd::Wmi { namespace, query } => json!(wmi::query(&namespace, &query)?),
+            Cmd::WmiCall { namespace, class, method } => wmi::call(&namespace, &class, &method)?,
+            Cmd::IsAdmin => json!(shell::is_admin()),
+            Cmd::RecycleBin => json!(shell::bin()?),
+            Cmd::EmptyRecycleBin => json!(shell::empty_bin()?),
             Cmd::Windows => json!(process::windows()),
             Cmd::Displays => json!(display::list()),
             Cmd::Icons { files } => {
