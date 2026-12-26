@@ -29,6 +29,7 @@ import type {
 import { getAdminStatus } from './admin';
 import { addActionLog, recordBackup } from './backup-manager';
 import { getCachedIsLaptop } from './bios-hardware';
+import { CIMV2, STORAGE, emptyRecycleBin, isPortable, readValues, recycleBin, wmi } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -497,31 +498,7 @@ async function measureDirectory(
 }
 
 async function queryRecycleBinStats(): Promise<{ sizeBytes: number; fileCount: number }> {
-  const script = `
-    try {
-      $shell = New-Object -ComObject Shell.Application
-      $bin = $shell.NameSpace(10)
-      $items = @($bin.Items())
-      $totalSize = 0L
-      foreach ($it in $items) {
-        try { $totalSize += [int64]$it.Size } catch {}
-      }
-      @{ sizeBytes = $totalSize; fileCount = $items.Count } | ConvertTo-Json -Compress
-    } catch {
-      @{ sizeBytes = 0; fileCount = 0 } | ConvertTo-Json -Compress
-    }
-  `;
-  const res = await runPowerShell(script, 8000);
-  if (!res.ok || !res.stdout) return { sizeBytes: 0, fileCount: 0 };
-  try {
-    const parsed = JSON.parse(res.stdout) as { sizeBytes?: number; fileCount?: number };
-    return {
-      sizeBytes: Math.max(0, Number(parsed.sizeBytes) || 0),
-      fileCount: Math.max(0, Number(parsed.fileCount) || 0),
-    };
-  } catch {
-    return { sizeBytes: 0, fileCount: 0 };
-  }
+  return recycleBin().catch(() => ({ sizeBytes: 0, fileCount: 0 }));
 }
 
 async function cleanDirectoryContentsSafely(
@@ -679,50 +656,14 @@ export async function cleanJunk(categoryIds: string[]): Promise<JunkCleanResult>
 
   for (const spec of selectedSpecs) {
     if (spec.isRecycleBin) {
-      // Single batched PowerShell call: measure before -> Clear-RecycleBin -> measure after
-      const clearScript = `
-        function Get-BinStats {
-          try {
-            $shell = New-Object -ComObject Shell.Application
-            $bin = $shell.NameSpace(10)
-            $items = @($bin.Items())
-            $totalSize = 0L
-            foreach ($it in $items) {
-              try { $totalSize += [int64]$it.Size } catch {}
-            }
-            return @{ sizeBytes = $totalSize; fileCount = $items.Count }
-          } catch {
-            return @{ sizeBytes = 0L; fileCount = 0 }
-          }
-        }
-        $before = Get-BinStats
-        $ok = $true
-        try { Clear-RecycleBin -Force -ErrorAction Stop } catch { $ok = $false }
-        $after = Get-BinStats
-        @{
-          ok = $ok
-          freedBytes = [Math]::Max(0L, [int64]$before.sizeBytes - [int64]$after.sizeBytes)
-          deletedFiles = [Math]::Max(0, [int]$before.fileCount - [int]$after.fileCount)
-        } | ConvertTo-Json -Compress
-      `;
-      const res = await runPowerShell(clearScript, 15000);
-      let freed = 0;
-      let deleted = 0;
-      let clearedOk = res.ok;
-      if (res.stdout) {
-        try {
-          const parsed = JSON.parse(res.stdout) as {
-            ok?: boolean;
-            freedBytes?: number;
-            deletedFiles?: number;
-          };
-          freed = Math.max(0, Number(parsed.freedBytes) || 0);
-          deleted = Math.max(0, Number(parsed.deletedFiles) || 0);
-          if (typeof parsed.ok === 'boolean') clearedOk = parsed.ok;
-        } catch {
-          // Ignore parse error
-        }
-      }
+      const before = await queryRecycleBinStats();
+      const clearedOk = await emptyRecycleBin().then(
+        () => true,
+        () => false
+      );
+      const after = await queryRecycleBinStats();
+      const freed = Math.max(0, before.sizeBytes - after.sizeBytes);
+      const deleted = Math.max(0, before.fileCount - after.fileCount);
       totalFreed += freed;
       totalDeleted += deleted;
       categoryResults.push({
@@ -1373,97 +1314,99 @@ export async function getDriveHealth(): Promise<SmartDriveHealth[]> {
   return list.map((d) => ({ ...d }));
 }
 
+interface PhysicalDisk {
+  DeviceId: string;
+  FriendlyName: string | null;
+  MediaType: number | null;
+  BusType: number | null;
+  HealthStatus: number | null;
+  Size: string | null;
+}
+
+interface ReliabilityCounter {
+  DeviceId: string;
+  Temperature: number | null;
+  Wear: number | null;
+  ReadErrorsTotal: string | null;
+  WriteErrorsTotal: string | null;
+  PowerOnHours: number | string | null;
+}
+
+/** MSFT_PhysicalDisk.BusType, by its number */
+const BUS_TYPES = [
+  'Unknown', 'SCSI', 'ATAPI', 'ATA', '1394', 'SSA', 'Fibre Channel', 'USB', 'RAID', 'iSCSI',
+  'SAS', 'SATA', 'SD', 'MMC', 'Virtual', 'File Backed Virtual', 'Spaces', 'NVMe', 'SCM', 'UFS',
+];
+const HEALTH: SmartDriveHealth['healthStatus'][] = ['Healthy', 'Warning', 'Unhealthy'];
+
+const toNumber = (v: number | string | null | undefined): number | null => (v == null ? null : Number(v));
+
+function driveKind(name: string, busType: string, mediaType: number | null): DriveKind {
+  if (busType === 'NVMe' || /nvme/i.test(name)) return 'NVMe';
+  if (mediaType === 4 || /ssd/i.test(name)) return 'SSD';
+  return mediaType === 3 ? 'HDD' : 'Unknown';
+}
+
+async function readPhysicalDisks(): Promise<SmartDriveHealth[]> {
+  const [disks, counters] = await Promise.all([
+    wmi<PhysicalDisk>(
+      STORAGE,
+      'SELECT DeviceId, FriendlyName, MediaType, BusType, HealthStatus, Size FROM MSFT_PhysicalDisk'
+    ),
+    // Only an administrator may read these
+    wmi<ReliabilityCounter>(STORAGE, 'SELECT * FROM MSFT_StorageReliabilityCounter').catch(() => []),
+  ]);
+  return disks.map((d) => {
+    const counter = counters.find((c) => c.DeviceId === d.DeviceId);
+    const friendlyName = d.FriendlyName ?? '';
+    const busType = BUS_TYPES[d.BusType ?? 0] ?? 'Unknown';
+    return {
+      deviceId: d.DeviceId,
+      friendlyName,
+      mediaType: driveKind(friendlyName, busType, d.MediaType),
+      busType,
+      healthStatus: HEALTH[d.HealthStatus ?? -1] ?? 'Unknown',
+      sizeBytes: Number(d.Size) || 0,
+      // Zero means the drive does not report it
+      temperatureC: toNumber(counter?.Temperature) || null,
+      wearPercent: toNumber(counter?.Wear),
+      readErrors: toNumber(counter?.ReadErrorsTotal),
+      writeErrors: toNumber(counter?.WriteErrorsTotal),
+      powerOnHours: toNumber(counter?.PowerOnHours) || null,
+    };
+  });
+}
+
+/** For systems without the Storage provider. */
+async function readDiskDrives(): Promise<SmartDriveHealth[]> {
+  const disks = await wmi<{
+    Index: number;
+    Model: string | null;
+    InterfaceType: string | null;
+    Status: string | null;
+    Size: string | null;
+  }>(CIMV2, 'SELECT Index, Model, InterfaceType, Status, Size FROM Win32_DiskDrive');
+  return disks.map((d) => ({
+    deviceId: String(d.Index),
+    friendlyName: d.Model ?? '',
+    mediaType: driveKind(d.Model ?? '', '', null),
+    busType: d.InterfaceType ?? '',
+    healthStatus: d.Status === 'OK' ? 'Healthy' : 'Unknown',
+    sizeBytes: Number(d.Size) || 0,
+    temperatureC: null,
+    wearPercent: null,
+    readErrors: null,
+    writeErrors: null,
+    powerOnHours: null,
+  }));
+}
+
 async function fetchDriveHealthInternal(): Promise<SmartDriveHealth[]> {
-  const script = `
-    $results = New-Object System.Collections.Generic.List[object]
-    try {
-      $disks = @(Get-PhysicalDisk -ErrorAction Stop)
-      foreach ($d in $disks) {
-        $rel = $null
-        try { $rel = Get-StorageReliabilityCounter -PhysicalDisk $d -ErrorAction SilentlyContinue } catch {}
-        $results.Add([PSCustomObject]@{
-          deviceId = [string]$d.DeviceId
-          friendlyName = [string]$d.FriendlyName
-          mediaType = [string]$d.MediaType
-          busType = [string]$d.BusType
-          healthStatus = [string]$d.HealthStatus
-          sizeBytes = [int64]$d.Size
-          temperatureC = if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [int]$rel.Temperature } else { $null }
-          wearPercent = if ($rel -and $null -ne $rel.Wear) { [int]$rel.Wear } else { $null }
-          readErrors = if ($rel -and $null -ne $rel.ReadErrorsTotal) { [int64]$rel.ReadErrorsTotal } else { $null }
-          writeErrors = if ($rel -and $null -ne $rel.WriteErrorsTotal) { [int64]$rel.WriteErrorsTotal } else { $null }
-          powerOnHours = if ($rel -and $null -ne $rel.PowerOnHours -and $rel.PowerOnHours -gt 0) { [int64]$rel.PowerOnHours } else { $null }
-        })
-      }
-    } catch {
-      $wmiDisks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)
-      foreach ($w in $wmiDisks) {
-        $results.Add([PSCustomObject]@{
-          deviceId = [string]$w.Index
-          friendlyName = [string]$w.Model
-          mediaType = if ($w.Model -match 'NVMe') { 'NVMe' } elseif ($w.Model -match 'SSD') { 'SSD' } else { 'Unknown' }
-          busType = [string]$w.InterfaceType
-          healthStatus = if ($w.Status -eq 'OK') { 'Healthy' } else { 'Unknown' }
-          sizeBytes = [int64]$w.Size
-          temperatureC = $null
-          wearPercent = $null
-          readErrors = $null
-          writeErrors = $null
-          powerOnHours = $null
-        })
-      }
-    }
-    $results | ConvertTo-Json -Depth 3 -Compress
-  `;
-
-  const res = await runPowerShell(script, 12000);
-  if (!res.ok || !res.stdout) return [];
-
-  try {
-    const raw = JSON.parse(res.stdout) as unknown;
-    const list = Array.isArray(raw) ? raw : [raw];
-
-    const mapped = list
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item) => {
-        const busType = String(item.busType ?? 'Unknown');
-        const rawMedia = String(item.mediaType ?? 'Unknown');
-        const friendly = String(item.friendlyName ?? 'Dysk fizyczny');
-
-        let mediaType: DriveKind = 'Unknown';
-        if (busType.toUpperCase() === 'NVME' || /nvme/i.test(friendly)) {
-          mediaType = 'NVMe';
-        } else if (rawMedia.toUpperCase() === 'SSD' || /ssd/i.test(friendly)) {
-          mediaType = 'SSD';
-        } else if (rawMedia.toUpperCase() === 'HDD') {
-          mediaType = 'HDD';
-        }
-
-        const rawHealth = String(item.healthStatus ?? 'Unknown');
-        let healthStatus: SmartDriveHealth['healthStatus'] = 'Unknown';
-        if (rawHealth === 'Healthy') healthStatus = 'Healthy';
-        else if (rawHealth === 'Warning') healthStatus = 'Warning';
-        else if (rawHealth === 'Unhealthy') healthStatus = 'Unhealthy';
-
-        return {
-          deviceId: String(item.deviceId ?? '0'),
-          friendlyName: friendly,
-          mediaType,
-          busType,
-          healthStatus,
-          sizeBytes: Number(item.sizeBytes) || 0,
-          temperatureC: typeof item.temperatureC === 'number' ? item.temperatureC : null,
-          wearPercent: typeof item.wearPercent === 'number' ? item.wearPercent : null,
-          readErrors: typeof item.readErrors === 'number' ? item.readErrors : null,
-          writeErrors: typeof item.writeErrors === 'number' ? item.writeErrors : null,
-          powerOnHours: typeof item.powerOnHours === 'number' ? item.powerOnHours : null,
-        };
-      });
-    driveHealthCache = { data: mapped, at: Date.now() };
-    return mapped;
-  } catch {
-    return [];
-  }
+  const disks = await readPhysicalDisks()
+    .catch(readDiskDrives)
+    .catch(() => []);
+  if (disks.length > 0) driveHealthCache = { data: disks, at: Date.now() };
+  return disks;
 }
 
 export async function optimizeDrives(): Promise<DriveOptimizeResult> {
@@ -1577,47 +1520,20 @@ async function detectIsLaptopCached(): Promise<boolean> {
     return cachedIsLaptop;
   }
 
-  const script = `
-    $isLaptop = $false
-    try {
-      $bat = @(Get-CimInstance Win32_Battery -Property BatteryStatus -ErrorAction SilentlyContinue)
-      if ($bat.Count -gt 0) { $isLaptop = $true }
-      else {
-        $enc = @(Get-CimInstance Win32_SystemEnclosure -Property ChassisTypes -ErrorAction SilentlyContinue)
-        foreach ($e in $enc) {
-          foreach ($ct in @($e.ChassisTypes)) {
-            if (@(8, 9, 10, 11, 14, 30, 31, 32) -contains [int]$ct) { $isLaptop = $true }
-          }
-        }
-      }
-    } catch {}
-    if ($isLaptop) { '1' } else { '0' }
-  `;
-  const res = await runPowerShell(script, 6000);
-  cachedIsLaptop = res.ok && res.stdout.trim() === '1';
-  return cachedIsLaptop;
+  // A failed read also answers false, so only a certain answer is kept
+  const portable = await isPortable();
+  if (portable) cachedIsLaptop = true;
+  return portable;
 }
 
 export async function getHibernationInfo(): Promise<HibernationInfo> {
-  // Zero-PowerShell steady-state path: native fsp.stat + reg.exe + cached static isLaptop
   const [fileSizeBytes, regEnabled, isLaptop] = await Promise.all([
     fsp
       .stat('C:\\hiberfil.sys')
       .then((st) => Math.max(0, st.size))
       .catch(() => 0),
-    execFileAsync(
-      'reg.exe',
-      ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power', '/v', 'HibernateEnabled'],
-      { timeout: 3000, windowsHide: true, maxBuffer: 256 * 1024 }
-    )
-      .then(({ stdout }) => {
-        const match = stdout.match(/HibernateEnabled\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)/i);
-        if (!match) return null;
-        const val = match[1].startsWith('0x')
-          ? parseInt(match[1], 16)
-          : parseInt(match[1], 10);
-        return Number.isNaN(val) ? null : val === 1;
-      })
+    readValues([['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power', 'HibernateEnabled']])
+      .then(([value]) => (typeof value === 'number' ? value === 1 : null))
       .catch(() => null),
     detectIsLaptopCached(),
   ]);

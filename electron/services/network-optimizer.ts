@@ -26,6 +26,7 @@ import type {
 } from '../../src/shared/types';
 import { getAdminStatus } from './admin';
 import { addActionLog, recordBackup } from './backup-manager';
+import { NET, readKeys, wmi, type RegKey } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -91,16 +92,52 @@ function escapePsSingle(str: string): string {
   return str.replace(/'/g, "''");
 }
 
-function parseLinkSpeedMbps(linkSpeedRaw: string): number | null {
-  const match = linkSpeedRaw.match(/([\d.,]+)\s*(Gbps|Mbps|Kbps|bps)/i);
-  if (!match) return null;
-  const num = Number(match[1].replace(',', '.'));
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const unit = match[2].toLowerCase();
-  if (unit === 'gbps') return Math.round(num * 1000);
-  if (unit === 'mbps') return Math.round(num);
-  if (unit === 'kbps') return Math.round(num / 1000);
-  return null;
+interface NetAdapterRow {
+  Name: string;
+  InterfaceDescription: string | null;
+  InterfaceIndex: number;
+  InterfaceGuid: string;
+  InterfaceOperationalStatus: number;
+  InterfaceAdminStatus: number;
+  OperationalStatusDownDefaultPortNotAuthenticated: boolean | null;
+  OperationalStatusDownMediaDisconnected: boolean | null;
+  OperationalStatusDownLowPowerState: boolean | null;
+  NetworkAddresses: string[] | null;
+  TransmitLinkSpeed: string | null;
+  Virtual: boolean | null;
+  HardwareInterface: boolean | null;
+}
+
+const STATUS_UP = 1;
+const STATUS_DOWN = 2;
+const STATUS_NOT_PRESENT = 6;
+
+function readAdapterRows(): Promise<NetAdapterRow[]> {
+  return wmi<NetAdapterRow>(
+    NET,
+    'SELECT Name, InterfaceDescription, InterfaceIndex, InterfaceGuid, InterfaceOperationalStatus, InterfaceAdminStatus, ' +
+      'OperationalStatusDownDefaultPortNotAuthenticated, OperationalStatusDownMediaDisconnected, ' +
+      'OperationalStatusDownLowPowerState, NetworkAddresses, TransmitLinkSpeed, Virtual, HardwareInterface ' +
+      'FROM MSFT_NetAdapter WHERE Hidden = FALSE'
+  );
+}
+
+/** "Down" means switched off or unplugged; a port waiting for authentication or asleep is "Unknown". */
+function adapterStatus(a: NetAdapterRow): NetworkAdapterInfo['status'] {
+  if (a.InterfaceOperationalStatus === STATUS_UP) return 'Up';
+  if (a.InterfaceOperationalStatus !== STATUS_DOWN) return 'Unknown';
+  if (a.InterfaceAdminStatus === STATUS_DOWN) return 'Down';
+  return a.OperationalStatusDownMediaDisconnected &&
+    !a.OperationalStatusDownDefaultPortNotAuthenticated &&
+    !a.OperationalStatusDownLowPowerState
+    ? 'Down'
+    : 'Unknown';
+}
+
+/** Drivers without a link report 0 or the largest 64-bit number. */
+function linkSpeedMbps(bitsPerSecond: string | null): number | null {
+  const mbps = Math.round(Number(bitsPerSecond ?? 0) / 1e6);
+  return mbps > 0 && mbps < 1e6 ? mbps : null;
 }
 
 function detectDnsPreset(dnsServers: string[]): DnsPresetId | 'custom' {
@@ -155,73 +192,49 @@ export async function getNetworkAdapters(): Promise<NetworkAdapterInfo[]> {
   return list.map((a) => ({ ...a, dnsServers: [...a.dnsServers] }));
 }
 
+const IPV4 = 2;
+
 async function fetchNetworkAdaptersInternal(): Promise<NetworkAdapterInfo[]> {
-  const script = `
-    $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Not Present' })
-    $result = New-Object System.Collections.Generic.List[object]
-    foreach ($a in $adapters) {
-      $ipObj = Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
-      $dnsObj = Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-      $dnsList = @()
-      if ($dnsObj -and $dnsObj.ServerAddresses) {
-        $dnsList = @($dnsObj.ServerAddresses | ForEach-Object { [string]$_ })
-      }
-      $result.Add([PSCustomObject]@{
-        name = [string]$a.Name
-        description = [string]$a.InterfaceDescription
-        status = [string]$a.Status
-        macAddress = [string]$a.MacAddress
-        ipv4 = if ($ipObj) { [string]$ipObj.IPAddress } else { '' }
-        linkSpeed = [string]$a.LinkSpeed
-        dnsServers = $dnsList
-        mediaType = [string]$a.NdisPhysicalMedium
-        isVirtual = [bool]$a.Virtual
-      })
-    }
-    $result | ConvertTo-Json -Depth 4 -Compress
-  `;
-
-  const res = await runPowerShell(script, 10000);
-  if (!res.ok || !res.stdout) return [];
-
   const VIRTUAL_ADAPTER_RE =
     /vEthernet|Hyper-V|Virtual|VMware|VirtualBox|Tailscale|ZeroTier|Loopback|WSL|TAP-|WireGuard|Radmin|Hamachi|NordLynx|OpenVPN/i;
 
   try {
-    const raw = JSON.parse(res.stdout) as unknown;
-    const list = Array.isArray(raw) ? raw : [raw];
+    const [rows, addresses, resolvers] = await Promise.all([
+      readAdapterRows(),
+      wmi<{ InterfaceIndex: number; IPAddress: string }>(
+        NET,
+        `SELECT InterfaceIndex, IPAddress FROM MSFT_NetIPAddress WHERE AddressFamily = ${IPV4}`
+      ).catch(() => []),
+      wmi<{ InterfaceIndex: number; ServerAddresses: string[] | null }>(
+        NET,
+        `SELECT InterfaceIndex, ServerAddresses FROM MSFT_DNSClientServerAddress WHERE AddressFamily = ${IPV4}`
+      ).catch(() => []),
+    ]);
 
-    const scored = list
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item) => {
-        const name = String(item.name ?? '');
-        const description = String(item.description ?? '');
-        const rawStatus = String(item.status ?? 'Unknown');
-        const status: NetworkAdapterInfo['status'] =
-          rawStatus === 'Up' ? 'Up' : rawStatus === 'Disconnected' || rawStatus === 'Disabled' ? 'Down' : 'Unknown';
-        const dnsServers = Array.isArray(item.dnsServers)
-          ? item.dnsServers.map((d) => String(d)).filter(Boolean)
-          : [];
-        const mediaType = String(item.mediaType ?? '');
-        const isWireless =
-          /wi-?fi|wireless|802\.11|wlan/i.test(name) ||
-          /wi-?fi|wireless|802\.11|wlan/i.test(description) ||
-          /802\.11|wireless/i.test(mediaType);
+    const scored = rows
+      .filter((a) => a.InterfaceOperationalStatus !== STATUS_NOT_PRESENT)
+      .map((a) => {
+        const name = a.Name;
+        const description = a.InterfaceDescription ?? '';
+        const status = adapterStatus(a);
+        const dnsServers = (
+          resolvers.find((r) => r.InterfaceIndex === a.InterfaceIndex)?.ServerAddresses ?? []
+        ).filter(Boolean);
         const isVirtual =
-          Boolean(item.isVirtual) ||
-          VIRTUAL_ADAPTER_RE.test(name) ||
-          VIRTUAL_ADAPTER_RE.test(description);
+          Boolean(a.Virtual) || VIRTUAL_ADAPTER_RE.test(name) || VIRTUAL_ADAPTER_RE.test(description);
 
         const adapter: NetworkAdapterInfo = {
           name,
           description,
           status,
-          macAddress: String(item.macAddress ?? ''),
-          ipv4: String(item.ipv4 ?? ''),
-          speedMbps: parseLinkSpeedMbps(String(item.linkSpeed ?? '')),
+          macAddress: a.NetworkAddresses?.[0]?.match(/..?/g)?.join('-') ?? '',
+          ipv4:
+            addresses.find((ip) => ip.InterfaceIndex === a.InterfaceIndex && !ip.IPAddress.startsWith('169.254.'))
+              ?.IPAddress ?? '',
+          speedMbps: linkSpeedMbps(a.TransmitLinkSpeed),
           dnsServers,
           activeDnsPreset: detectDnsPreset(dnsServers),
-          isWireless,
+          isWireless: /wi-?fi|wireless|802\.11|wlan/i.test(`${name} ${description}`),
         };
 
         const score =
@@ -553,10 +566,7 @@ export async function setDnsPreset(
   }
 
   // Windows reports router-assigned DNS the same way as manual; only the registry tells them apart
-  const staticDns = await runPowerShell(
-    `(Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$((Get-NetAdapter -Name '${escapePsSingle(target.name)}' -ErrorAction Stop).InterfaceGuid)" -ErrorAction Stop).NameServer`,
-    8000
-  );
+  const hasStaticDns = await readStaticDns(target.name).catch(() => null);
 
   await recordBackup({
     type: 'dns',
@@ -566,7 +576,7 @@ export async function setDnsPreset(
     previousState: {
       adapterName: target.name,
       dnsServers: target.dnsServers,
-      isDhcp: staticDns.ok && staticDns.stdout.trim() === '',
+      isDhcp: hasStaticDns === false,
       activeDnsPreset: target.activeDnsPreset,
     },
   }).catch(() => {});
@@ -604,6 +614,15 @@ export async function setDnsPreset(
   return { success: true, message: msg };
 }
 
+const TCPIP_INTERFACES = 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces';
+
+async function readStaticDns(adapterName: string): Promise<boolean> {
+  const adapter = (await readAdapterRows()).find((a) => a.Name === adapterName);
+  const [key] = adapter ? await readKeys([`${TCPIP_INTERFACES}\\${adapter.InterfaceGuid}`]) : [];
+  if (!key) throw new Error('Brak ustawień karty sieciowej w rejestrze.');
+  return String(key.values.nameserver ?? '').trim() !== '';
+}
+
 export async function getNetworkTweaks(): Promise<NetworkTweakState[]> {
   if (networkTweaksCache && Date.now() - networkTweaksCache.at < NETWORK_CACHE_TTL_MS) {
     return networkTweaksCache.data.map((t) => ({ ...t }));
@@ -621,127 +640,92 @@ export async function getNetworkTweaks(): Promise<NetworkTweakState[]> {
   return list.map((t) => ({ ...t }));
 }
 
+interface AdvancedPropertyRow {
+  Name: string;
+  DisplayName: string | null;
+  DisplayValue: string | null;
+  RegistryKeyword: string | null;
+  RegistryValue: string[] | null;
+}
+
+function nicFeature(props: AdvancedPropertyRow[]): { enabled: boolean; supported: boolean } {
+  const off = (p: AdvancedPropertyRow): boolean =>
+    Boolean(p.RegistryValue?.includes('0')) || /Disabled|Wyłącz/i.test(p.DisplayValue ?? '');
+  return { enabled: props.length > 0 && props.every(off), supported: props.length > 0 };
+}
+
 async function fetchNetworkTweaksInternal(): Promise<NetworkTweakState[]> {
-  const script = `
-    # 1. Nagle (TCPNoDelay & TcpAckFrequency on active IPv4 interfaces)
-    $nagleEnabled = $false
-    $activeIfs = @(Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces' -ErrorAction SilentlyContinue | Where-Object {
-      $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-      ($p.DhcpIPAddress -and $p.DhcpIPAddress -ne '0.0.0.0') -or ($p.IPAddress -and ($p.IPAddress -join '') -ne '0.0.0.0')
-    })
-    if ($activeIfs.Count -gt 0) {
-      $allOff = $true
-      foreach ($iface in $activeIfs) {
-        $p = Get-ItemProperty $iface.PSPath -ErrorAction SilentlyContinue
-        if ($p.TCPNoDelay -ne 1 -or $p.TcpAckFrequency -ne 1) { $allOff = $false; break }
-      }
-      $nagleEnabled = $allOff
-    }
+  const tcpGlobals = (): Promise<string> =>
+    runExe('netsh.exe', ['int', 'tcp', 'show', 'global'], 8000).then((r) => r.stdout);
 
-    # 2. NetworkThrottlingIndex
-    $mmProfile = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' -ErrorAction SilentlyContinue
-    $throttlingOff = $false
-    if ($null -ne $mmProfile -and $null -ne $mmProfile.NetworkThrottlingIndex) {
-      $val = [uint32]([int64]$mmProfile.NetworkThrottlingIndex -band 0xFFFFFFFF)
-      $throttlingOff = ($val -eq 4294967295)
-    }
+  const [keys, tcp, offload, adapters, advanced, teredo] = await Promise.all([
+    readKeys([
+      { key: TCPIP_INTERFACES, children: true },
+      'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile',
+      'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient',
+      'HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters',
+    ]).catch((): (RegKey | null)[] => []),
+    wmi<{ AutoTuningLevelLocal: number | null }>(
+      NET,
+      "SELECT AutoTuningLevelLocal FROM MSFT_NetTCPSetting WHERE SettingName = 'Internet'"
+    ).catch(() => []),
+    wmi<{ ReceiveSideScaling: number | null }>(
+      NET,
+      'SELECT ReceiveSideScaling FROM MSFT_NetOffloadGlobalSetting'
+    ).catch(() => []),
+    readAdapterRows().catch(() => []),
+    wmi<AdvancedPropertyRow>(
+      NET,
+      'SELECT Name, DisplayName, DisplayValue, RegistryKeyword, RegistryValue FROM MSFT_NetAdapterAdvancedPropertySettingData'
+    ).catch(() => []),
+    runExe('netsh.exe', ['interface', 'teredo', 'show', 'state'], 8000),
+  ]);
+  const [interfaces, multimedia, dnsPolicy, tcpip6] = keys.map((k) => k ?? null);
 
-    # 3 & 5. TCP Auto-Tuning & RSS (via netsh / Get-NetTCPSetting)
-    $autoTuningNormal = $true
-    $rssEnabled = $true
-    try {
-      $tcpInternet = Get-NetTCPSetting -SettingName Internet -ErrorAction Stop
-      $autoTuningNormal = ([string]$tcpInternet.AutoTuningLevelLocal -eq 'Normal')
-    } catch {
-      $netshOut = (netsh int tcp show global) -join "\`n"
-      $autoTuningNormal = ($netshOut -match 'normal')
-    }
-    try {
-      $offload = Get-NetOffloadGlobalSetting -ErrorAction Stop
-      $rssEnabled = ([string]$offload.ReceiveSideScaling -eq 'Enabled')
-    } catch {
-      $netshOut = (netsh int tcp show global) -join "\`n"
-      $rssEnabled = ($netshOut -match 'enabled|włączony')
-    }
+  // Nagle is off only when every interface with an address has both values
+  const active = Object.values(interfaces?.children ?? {}).filter(
+    (v) =>
+      (v.dhcpipaddress && v.dhcpipaddress !== '0.0.0.0') ||
+      !['', '0.0.0.0'].includes([v.ipaddress ?? ''].flat().join(''))
+  );
 
-    # 4 & 6. NIC Advanced Properties (EEE & Interrupt Moderation)
-    $upAdapters = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
-    $eeeSupported = $false
-    $eeeDisabled = $false
-    $imSupported = $false
-    $imDisabled = $false
+  // netsh prints in the console code page, so the two Polish letters arrive garbled
+  const autoTuningNormal = tcp[0] ? tcp[0].AutoTuningLevelLocal === 3 : /normal/i.test(await tcpGlobals());
+  const rssEnabled = offload[0]
+    ? offload[0].ReceiveSideScaling === 1
+    : /enabled|\bw..czony/i.test(await tcpGlobals());
 
-    if ($upAdapters.Count -gt 0) {
-      $advProps = @(Get-NetAdapterAdvancedProperty -Name $upAdapters.Name -ErrorAction SilentlyContinue)
-      $eeeProps = @($advProps | Where-Object {
-        $_.RegistryKeyword -match 'EEE|GreenEthernet|PowerSaving|GigabitLite' -or $_.DisplayName -match 'Energy[- ]Efficient|Green Ethernet|Oszczędzanie energii'
-      })
-      if ($eeeProps.Count -gt 0) {
-        $eeeSupported = $true
-        $eeeDisabled = (@($eeeProps | Where-Object { $_.RegistryValue -eq '0' -or $_.DisplayValue -match 'Disabled|Wyłącz' }).Count -eq $eeeProps.Count)
-      }
+  const upPhysical = new Set(
+    adapters.filter((a) => a.HardwareInterface && a.InterfaceOperationalStatus === STATUS_UP).map((a) => a.Name)
+  );
+  const props = advanced.filter((p) => upPhysical.has(p.Name));
 
-      $imProps = @($advProps | Where-Object {
-        $_.RegistryKeyword -eq '*InterruptModeration' -or $_.DisplayName -match 'Interrupt Moderation|Moderacja przerwań'
-      })
-      if ($imProps.Count -gt 0) {
-        $imSupported = $true
-        $imDisabled = (@($imProps | Where-Object { $_.RegistryValue -eq '0' -or $_.DisplayValue -match 'Disabled|Wyłącz' }).Count -eq $imProps.Count)
-      }
-    }
-
-    # 7. Disable Smart Multi-Homed Name Resolution / LLMNR
-    $dnsPolicy = Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient' -ErrorAction SilentlyContinue
-    $smartDnsDisabled = $false
-    if ($null -ne $dnsPolicy) {
-      if ($dnsPolicy.DisableSmartNameResolution -eq 1 -or $dnsPolicy.EnableMulticast -eq 0) {
-        $smartDnsDisabled = $true
-      }
-    }
-
-    # 8. Prefer IPv4 over IPv6 (DisabledComponents = 0x20 / 32)
-    $tcpip6 = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters' -ErrorAction SilentlyContinue
-    $preferIpv4 = $false
-    if ($null -ne $tcpip6 -and $null -ne $tcpip6.DisabledComponents) {
-      $dc = [int]$tcpip6.DisabledComponents
-      $preferIpv4 = (($dc -band 0x20) -eq 0x20)
-    }
-
-    # 9. Disable Teredo Tunneling
-    $teredoDisabled = $false
-    try {
-      $teredoOut = (netsh interface teredo show state 2>$null) -join "\`n"
-      if ($teredoOut -match '(?:Type|Typ)\s*:\s*(?:disabled|wyłączony|wylaczony)') {
-        $teredoDisabled = $true
-      }
-    } catch {}
-
-    @{
-      'disable-nagle' = @{ enabled = $nagleEnabled; supported = $true }
-      'disable-network-throttling' = @{ enabled = $throttlingOff; supported = $true }
-      'tcp-autotuning-normal' = @{ enabled = $autoTuningNormal; supported = $true }
-      'disable-nic-power-saving' = @{ enabled = $eeeDisabled; supported = $eeeSupported }
-      'enable-rss' = @{ enabled = $rssEnabled; supported = $true }
-      'disable-interrupt-moderation' = @{ enabled = $imDisabled; supported = $imSupported }
-      'disable-smart-name-resolution' = @{ enabled = $smartDnsDisabled; supported = $true }
-      'prefer-ipv4' = @{ enabled = $preferIpv4; supported = $true }
-      'disable-teredo' = @{ enabled = $teredoDisabled; supported = $true }
-    } | ConvertTo-Json -Depth 3 -Compress
-  `;
-
-  const res = await runPowerShell(script, 12000);
-  let stateMap: Record<string, { enabled: boolean; supported: boolean }> = {};
-
-  if (res.ok && res.stdout) {
-    try {
-      stateMap = JSON.parse(res.stdout) as Record<
-        string,
-        { enabled: boolean; supported: boolean }
-      >;
-    } catch {
-      stateMap = {};
-    }
-  }
+  const always = (enabled: boolean): { enabled: boolean; supported: boolean } => ({ enabled, supported: true });
+  const stateMap: Record<string, { enabled: boolean; supported: boolean }> = {
+    'disable-nagle': always(active.length > 0 && active.every((v) => v.tcpnodelay === 1 && v.tcpackfrequency === 1)),
+    'disable-network-throttling': always(multimedia?.values.networkthrottlingindex === 0xffffffff),
+    'tcp-autotuning-normal': always(autoTuningNormal),
+    'enable-rss': always(rssEnabled),
+    'disable-nic-power-saving': nicFeature(
+      props.filter(
+        (p) =>
+          /EEE|GreenEthernet|PowerSaving|GigabitLite/i.test(p.RegistryKeyword ?? '') ||
+          /Energy[- ]Efficient|Green Ethernet|Oszczędzanie energii/i.test(p.DisplayName ?? '')
+      )
+    ),
+    'disable-interrupt-moderation': nicFeature(
+      props.filter(
+        (p) =>
+          p.RegistryKeyword?.toLowerCase() === '*interruptmoderation' ||
+          /Interrupt Moderation|Moderacja przerwań/i.test(p.DisplayName ?? '')
+      )
+    ),
+    'disable-smart-name-resolution': always(
+      dnsPolicy?.values.disablesmartnameresolution === 1 || dnsPolicy?.values.enablemulticast === 0
+    ),
+    'prefer-ipv4': always((Number(tcpip6?.values.disabledcomponents ?? 0) & 0x20) === 0x20),
+    'disable-teredo': always(/(?:Type|Typ)\s*:\s*(?:disabled|wy..czony)/i.test(teredo.stdout)),
+  };
 
   const result = NETWORK_TWEAKS.map((tweak) => ({
     ...tweak,
@@ -983,30 +967,17 @@ export async function getQosRules(): Promise<QosRuleInfo[]> {
 }
 
 async function fetchQosRulesInternal(): Promise<QosRuleInfo[]> {
-  const script = `
-    $rules = @(Get-NetQosPolicy -ErrorAction SilentlyContinue)
-    $out = New-Object System.Collections.Generic.List[object]
-    foreach ($r in $rules) {
-      $out.Add([PSCustomObject]@{
-        name = [string]$r.Name
-        appPath = [string]$r.AppPathNameMatchCondition
-        dscpValue = [int]$r.DSCPAction
-      })
-    }
-    $out | ConvertTo-Json -Depth 3 -Compress
-  `;
-  const res = await runPowerShell(script, 10000);
-  if (!res.ok || !res.stdout) return [];
-
   try {
-    const raw = JSON.parse(res.stdout) as unknown;
-    const list = Array.isArray(raw) ? raw : [raw];
-    const rules = list
-      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && r.name))
+    const rows = await wmi<{ Name: string | null; AppPathNameMatchCondition: string | null; DSCPAction: number | null }>(
+      NET,
+      'SELECT * FROM MSFT_NetQosPolicySettingData'
+    );
+    const rules = rows
+      .filter((r) => r.Name)
       .map((r) => ({
-        name: String(r.name),
-        appPath: String(r.appPath ?? ''),
-        dscpValue: Number(r.dscpValue) || 0,
+        name: r.Name!,
+        appPath: r.AppPathNameMatchCondition ?? '',
+        dscpValue: r.DSCPAction ?? 0,
       }));
     qosRulesCache = { data: rules, at: Date.now() };
     return rules;

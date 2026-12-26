@@ -20,6 +20,7 @@ import type {
 } from '../../src/shared/types';
 import { getFpsmaxDataDir } from './backup-manager';
 import { engine } from './engine';
+import { CIMV2, STORAGE, isPortable, pciGpus, readKeys, readValues, wmi, type RegValue } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -29,7 +30,6 @@ const PING_TTL_MS = 10_000;
 const GPU_TTL_MS = 900;
 const DISPLAYS_TTL_MS = 10 * 60_000;
 const NETWORK_NAME_TTL_MS = 15_000;
-const PS_MAX_BUFFER = 2 * 1024 * 1024;
 
 interface CpuTotals {
   idle: number;
@@ -228,6 +228,38 @@ async function refreshDrivesSpaceNative(): Promise<boolean> {
   }
 }
 
+interface LogicalDisk {
+  DeviceID: string;
+  VolumeName: string | null;
+  FileSystem: string | null;
+  Size: string | null;
+  FreeSpace: string | null;
+}
+
+const BUS_NVME = 17;
+const MEDIA_KIND: Record<number, DriveKind> = { 3: 'HDD', 4: 'SSD' };
+
+/** "C:" -> kind of the disk it lives on. */
+async function readDriveKinds(): Promise<Map<string, DriveKind>> {
+  const [disks, partitions] = await Promise.all([
+    wmi<{ DeviceId: string; MediaType: number; BusType: number }>(
+      STORAGE,
+      'SELECT DeviceId, MediaType, BusType FROM MSFT_PhysicalDisk'
+    ),
+    wmi<{ DiskNumber: number; DriveLetter: number }>(STORAGE, 'SELECT DiskNumber, DriveLetter FROM MSFT_Partition'),
+  ]);
+  const kinds = new Map(
+    disks.map((d) => [d.DeviceId, d.BusType === BUS_NVME ? 'NVMe' : (MEDIA_KIND[d.MediaType] ?? 'Unknown')])
+  );
+  const out = new Map<string, DriveKind>();
+  for (const p of partitions) {
+    const kind = kinds.get(String(p.DiskNumber));
+    // Partitions without a letter have character code 0
+    if (p.DriveLetter && kind) out.set(`${String.fromCharCode(p.DriveLetter)}:`, kind);
+  }
+  return out;
+}
+
 async function refreshDrives(forceMetadata = false): Promise<DriveInfo[]> {
   if (drivesInFlight) return drivesInFlight;
 
@@ -244,76 +276,26 @@ async function refreshDrives(forceMetadata = false): Promise<DriveInfo[]> {
         if (nativeOk) return drivesCache;
       }
 
-      const psScript = `
-$diskMedia = @{}
-try {
-  $phys = @{}
-  Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object {
-    $kind = 'Unknown'
-    if ($_.BusType -eq 'NVMe') { $kind = 'NVMe' }
-    elseif ($_.MediaType -eq 'SSD') { $kind = 'SSD' }
-    elseif ($_.MediaType -eq 'HDD') { $kind = 'HDD' }
-    $phys[[string]$_.DeviceId] = $kind
-  }
-  Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | ForEach-Object {
-    $dn = [string]$_.DiskNumber
-    if ($phys.ContainsKey($dn)) {
-      $diskMedia[[string]$_.DriveLetter] = $phys[$dn]
-    }
-  }
-} catch {}
-
-$drives = Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | ForEach-Object {
-  $letter = ([string]$_.DeviceID).TrimEnd(':')
-  $total = [double]$_.Size
-  $free = [double]$_.FreeSpace
-  $used = [Math]::Max([double]0, $total - $free)
-  $pct = if ($total -gt 0) { [int][Math]::Round(($used / $total) * 100) } else { 0 }
-  $kind = if ($diskMedia.ContainsKey($letter)) { $diskMedia[$letter] } else { 'SSD' }
-  [PSCustomObject]@{
-    letter = "$($letter):"
-    label = if ($_.VolumeName) { [string]$_.VolumeName } else { 'Dysk lokalny' }
-    fileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { 'NTFS' }
-    driveType = $kind
-    usedBytes = [int64]$used
-    totalBytes = [int64]$total
-    freeBytes = [int64]$free
-    usedPercent = $pct
-  }
-}
-ConvertTo-Json -InputObject @($drives) -Compress
-`;
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        { timeout: 6000, windowsHide: true, maxBuffer: PS_MAX_BUFFER }
-      );
-      const raw = stdout.trim();
-      if (!raw) return drivesCache;
-      const parsed = JSON.parse(raw) as DriveInfo | DriveInfo[];
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      drivesCache = list.map((d) => {
-        const totalBytes = Math.max(0, Number(d.totalBytes) || 0);
-        const freeBytes = Math.max(0, Number(d.freeBytes) || 0);
-        let usedBytes = Math.max(0, Number(d.usedBytes) || 0);
-        if (totalBytes > 0 && usedBytes === 0 && freeBytes < totalBytes) {
-          usedBytes = Math.max(0, totalBytes - freeBytes);
-        }
-        let usedPercent = Math.max(0, Math.min(100, Number(d.usedPercent) || 0));
-        if (totalBytes > 0 && usedPercent === 0 && usedBytes > 0) {
-          usedPercent = Math.min(100, Math.round((usedBytes / totalBytes) * 100));
-        }
+      const [volumes, kinds] = await Promise.all([
+        wmi<LogicalDisk>(
+          CIMV2,
+          'SELECT DeviceID, VolumeName, FileSystem, Size, FreeSpace FROM Win32_LogicalDisk WHERE DriveType=3'
+        ),
+        readDriveKinds().catch(() => new Map<string, DriveKind>()),
+      ]);
+      drivesCache = volumes.map((v) => {
+        const totalBytes = Number(v.Size) || 0;
+        const freeBytes = Number(v.FreeSpace) || 0;
+        const usedBytes = Math.max(0, totalBytes - freeBytes);
         return {
-          letter: String(d.letter || 'C:'),
-          label: String(d.label || 'Dysk lokalny'),
-          fileSystem: String(d.fileSystem || 'NTFS'),
-          driveType: (['NVMe', 'SSD', 'HDD', 'Unknown'].includes(d.driveType)
-            ? d.driveType
-            : 'Unknown') as DriveKind,
+          letter: v.DeviceID,
+          label: v.VolumeName || 'Dysk lokalny',
+          fileSystem: v.FileSystem || 'NTFS',
+          driveType: kinds.get(v.DeviceID) ?? 'SSD',
           usedBytes,
           totalBytes,
           freeBytes,
-          usedPercent,
+          usedPercent: totalBytes > 0 ? Math.min(100, Math.round((usedBytes / totalBytes) * 100)) : 0,
         };
       });
       const ts = Date.now();
@@ -619,170 +601,91 @@ interface RawAuditSnapshot {
   recallDisabled: boolean;
 }
 
+const RUN_KEYS = [
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run',
+];
+
+const AUDIT_VALUES: [key: string, name: string][] = [
+  ['HKCU\\Software\\Microsoft\\GameBar', 'AutoGameModeEnabled'],
+  ['HKCU\\System\\GameConfigStore', 'GameDVR_Enabled'],
+  ['HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR', 'AppCaptureEnabled'],
+  ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers', 'HwSchMode'],
+  ['HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot', 'TurnOffWindowsCopilot'],
+  ['HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot', 'TurnOffWindowsCopilot'],
+  ['HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI', 'AllowRecallEnablement'],
+];
+
+/** Some tools write these settings as text. */
+function toInt(value: RegValue | null | undefined): number | null {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+async function countStartupEntries(): Promise<number> {
+  const folders = [process.env.APPDATA, process.env.PROGRAMDATA].map((base) =>
+    path.join(base ?? '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+  );
+  const counts = await Promise.all([
+    readKeys(RUN_KEYS)
+      .then((keys) => keys.reduce((n, k) => n + Object.keys(k?.values ?? {}).length, 0))
+      .catch(() => 0),
+    ...folders.map((dir) =>
+      fsp
+        .readdir(dir, { withFileTypes: true })
+        .then((all) => all.filter((e) => e.isFile() && e.name.toLowerCase() !== 'desktop.ini').length)
+        .catch(() => 0)
+    ),
+  ]);
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 async function gatherSystemAuditSnapshot(): Promise<RawAuditSnapshot> {
-  const psScript = `
-$vbs = $null
-$hvci = $false
-try {
-  $dg = Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
-  if ($dg) {
-    $vbs = [int]$dg.VirtualizationBasedSecurityStatus
-    if ($dg.SecurityServicesRunning -contains 2) { $hvci = $true }
-  }
-} catch {}
+  // Each source fails on its own: one broken WMI provider must not blank the whole audit
+  const [guard, registry, sticks, powerPlanOutput, startupCount, isLaptop, hiberfilBytes, gpus] = await Promise.all([
+    wmi<{ VirtualizationBasedSecurityStatus: number | null; SecurityServicesRunning: number[] | null }>(
+      'root\\Microsoft\\Windows\\DeviceGuard',
+      'SELECT VirtualizationBasedSecurityStatus, SecurityServicesRunning FROM Win32_DeviceGuard'
+    ).catch(() => []),
+    readValues(AUDIT_VALUES).catch((): (RegValue | null)[] => []),
+    wmi<{ Speed: number | null; ConfiguredClockSpeed: number | null }>(
+      CIMV2,
+      'SELECT Speed, ConfiguredClockSpeed FROM Win32_PhysicalMemory'
+    ).catch(() => []),
+    execFileAsync('powercfg.exe', ['/getactivescheme'], { timeout: 4000, windowsHide: true })
+      .then(({ stdout }) => stdout.trim())
+      .catch(() => ''),
+    countStartupEntries(),
+    isPortable().catch(() => false),
+    fsp
+      .stat('C:\\hiberfil.sys')
+      .then((st) => st.size)
+      .catch(() => 0),
+    pciGpus().catch(() => []),
+  ]);
+  const [gameMode, gameDvrEnabled, appCaptureEnabled, hwSchMode, copilotLm, copilotCu, recall] = AUDIT_VALUES.map(
+    (_, i) => toInt(registry[i])
+  );
+  const fastest = (speeds: (number | null)[]): number | null => Math.max(0, ...speeds.map((s) => s ?? 0)) || null;
 
-function Read-RegInt($path, $name) {
-  try {
-    $v = (Get-ItemProperty -Path $path -Name $name -ErrorAction Stop).$name
-    return [int]$v
-  } catch { return $null }
-}
-
-$gameMode = Read-RegInt 'HKCU:\\Software\\Microsoft\\GameBar' 'AutoGameModeEnabled'
-$gameDvr = Read-RegInt 'HKCU:\\System\\GameConfigStore' 'GameDVR_Enabled'
-$appCap = Read-RegInt 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' 'AppCaptureEnabled'
-$hags = Read-RegInt 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' 'HwSchMode'
-
-$ramSpeed = $null
-$ramConf = $null
-$ramCount = 0
-try {
-  $sticks = @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction SilentlyContinue)
-  $ramCount = $sticks.Count
-  if ($ramCount -gt 0) {
-    $speeds = @($sticks | Where-Object { $_.Speed -gt 0 } | ForEach-Object { [int]$_.Speed })
-    $confs = @($sticks | Where-Object { $_.ConfiguredClockSpeed -gt 0 } | ForEach-Object { [int]$_.ConfiguredClockSpeed })
-    if ($speeds.Count -gt 0) { $ramSpeed = ($speeds | Measure-Object -Maximum).Maximum }
-    if ($confs.Count -gt 0) { $ramConf = ($confs | Measure-Object -Maximum).Maximum }
-  }
-} catch {}
-
-$powerOut = ''
-try { $powerOut = (powercfg /getactivescheme 2>$null) -join ' ' } catch {}
-
-$startupCount = 0
-foreach ($rp in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run')) {
-  try {
-    $item = Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue
-    if ($item) {
-      $props = $item.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }
-      $startupCount += @($props).Count
-    }
-  } catch {}
-}
-foreach ($fp in @("$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup", "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp")) {
-  if (Test-Path $fp) {
-    $startupCount += @(Get-ChildItem -Path $fp -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count
-  }
-}
-
-$isLaptop = $false
-try {
-  $bat = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
-  if ($bat.Count -gt 0) { $isLaptop = $true }
-  else {
-    $enc = Get-CimInstance -ClassName Win32_SystemEnclosure -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($enc -and $enc.ChassisTypes) {
-      foreach ($ct in $enc.ChassisTypes) {
-        if ($ct -in @(8,9,10,11,14,30,31,32)) { $isLaptop = $true; break }
-      }
-    }
-  }
-} catch {}
-
-$hiberBytes = [int64]0
-try {
-  $fi = [System.IO.FileInfo]'C:\\hiberfil.sys'
-  if ($fi.Exists) { $hiberBytes = [int64]$fi.Length }
-} catch {}
-
-$gpuMsi = $null
-try {
-  $pnpGpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\\*' })
-  if ($pnpGpus.Count -gt 0) {
-    $gpuMsi = $false
-    foreach ($g in $pnpGpus) {
-      $msiPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\$($g.PNPDeviceID)\\Device Parameters\\Interrupt Management\\MessageSignaledInterruptProperties"
-      $mv = Read-RegInt $msiPath 'MSISupported'
-      if ($null -ne $mv -and $mv -eq 1) { $gpuMsi = $true; break }
-    }
-  }
-} catch {}
-
-$copLm = Read-RegInt 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot' 'TurnOffWindowsCopilot'
-$copCu = Read-RegInt 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot' 'TurnOffWindowsCopilot'
-$copilotDisabled = ($copLm -eq 1) -or ($copCu -eq 1)
-$recallAllow = Read-RegInt 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI' 'AllowRecallEnablement'
-$recallDisabled = ($recallAllow -eq 0)
-
-[PSCustomObject]@{
-  vbsStatus = $vbs
-  hvciRunning = $hvci
-  gameMode = $gameMode
-  gameDvrEnabled = $gameDvr
-  appCaptureEnabled = $appCap
-  hwSchMode = $hags
-  ramSpeedMhz = $ramSpeed
-  ramConfiguredSpeedMhz = $ramConf
-  ramStickCount = $ramCount
-  powerPlanOutput = $powerOut
-  startupCount = $startupCount
-  isLaptop = $isLaptop
-  hiberfilBytes = $hiberBytes
-  gpuMsiSupported = $gpuMsi
-  copilotDisabled = $copilotDisabled
-  recallDisabled = $recallDisabled
-} | ConvertTo-Json -Compress
-`;
-
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 8000, windowsHide: true, maxBuffer: PS_MAX_BUFFER }
-    );
-    const parsed = JSON.parse(stdout.trim()) as Partial<RawAuditSnapshot>;
-    return {
-      vbsStatus: typeof parsed.vbsStatus === 'number' ? parsed.vbsStatus : null,
-      hvciRunning: Boolean(parsed.hvciRunning),
-      gameMode: typeof parsed.gameMode === 'number' ? parsed.gameMode : null,
-      gameDvrEnabled: typeof parsed.gameDvrEnabled === 'number' ? parsed.gameDvrEnabled : null,
-      appCaptureEnabled:
-        typeof parsed.appCaptureEnabled === 'number' ? parsed.appCaptureEnabled : null,
-      hwSchMode: typeof parsed.hwSchMode === 'number' ? parsed.hwSchMode : null,
-      ramSpeedMhz: typeof parsed.ramSpeedMhz === 'number' ? parsed.ramSpeedMhz : null,
-      ramConfiguredSpeedMhz:
-        typeof parsed.ramConfiguredSpeedMhz === 'number' ? parsed.ramConfiguredSpeedMhz : null,
-      ramStickCount: typeof parsed.ramStickCount === 'number' ? parsed.ramStickCount : 0,
-      powerPlanOutput: String(parsed.powerPlanOutput || ''),
-      startupCount: typeof parsed.startupCount === 'number' ? parsed.startupCount : 0,
-      isLaptop: Boolean(parsed.isLaptop),
-      hiberfilBytes: typeof parsed.hiberfilBytes === 'number' ? parsed.hiberfilBytes : 0,
-      gpuMsiSupported:
-        typeof parsed.gpuMsiSupported === 'boolean' ? parsed.gpuMsiSupported : null,
-      copilotDisabled: Boolean(parsed.copilotDisabled),
-      recallDisabled: Boolean(parsed.recallDisabled),
-    };
-  } catch {
-    return {
-      vbsStatus: null,
-      hvciRunning: false,
-      gameMode: null,
-      gameDvrEnabled: null,
-      appCaptureEnabled: null,
-      hwSchMode: null,
-      ramSpeedMhz: null,
-      ramConfiguredSpeedMhz: null,
-      ramStickCount: 0,
-      powerPlanOutput: '',
-      startupCount: 0,
-      isLaptop: false,
-      hiberfilBytes: 0,
-      gpuMsiSupported: null,
-      copilotDisabled: false,
-      recallDisabled: false,
-    };
-  }
+  return {
+    vbsStatus: guard[0]?.VirtualizationBasedSecurityStatus ?? null,
+    hvciRunning: guard[0]?.SecurityServicesRunning?.includes(2) ?? false,
+    gameMode,
+    gameDvrEnabled,
+    appCaptureEnabled,
+    hwSchMode,
+    ramSpeedMhz: fastest(sticks.map((s) => s.Speed)),
+    ramConfiguredSpeedMhz: fastest(sticks.map((s) => s.ConfiguredClockSpeed)),
+    ramStickCount: sticks.length,
+    powerPlanOutput,
+    startupCount,
+    isLaptop,
+    hiberfilBytes,
+    gpuMsiSupported: gpus.length > 0 ? gpus.some((g) => g.msi) : null,
+    copilotDisabled: copilotLm === 1 || copilotCu === 1,
+    recallDisabled: recall === 0,
+  };
 }
 
 function classifyHardwareTier(

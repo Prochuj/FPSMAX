@@ -30,6 +30,8 @@ import {
   type RegistryBackupItem,
   type ServiceBackupItem,
 } from './backup-manager';
+import { engine } from './engine';
+import { msiKey, pciGpus, readKeys, wmiCall, type RegValue } from './native';
 import { getGpuStats, setTelemetryBoostActive } from './telemetry';
 
 const execFileAsync = promisify(execFile);
@@ -86,7 +88,6 @@ let tweaksInFlight: Promise<TweakState[]> | null = null;
 const lastChangedMap = new Map<string, string>();
 
 const TWEAKS_CACHE_TTL_MS = 30_000;
-const PS_MAX_BUFFER = 2 * 1024 * 1024;
 
 export function invalidateTweaksCache(): void {
   tweaksCache = null;
@@ -255,19 +256,18 @@ async function applyRegistryTweakWithBackup(
   return { backupId: backup.id };
 }
 
+/** GUID and name as powercfg prints them, empty on failure. */
+async function readActivePowerScheme(): Promise<string> {
+  return execFileAsync('powercfg.exe', ['/getactivescheme'], { timeout: 4000, windowsHide: true })
+    .then(({ stdout }) => stdout)
+    .catch(() => '');
+}
+
 async function getActivePowerSchemeGuid(): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync('powercfg.exe', ['/getactivescheme'], {
-      timeout: 4000,
-      windowsHide: true,
-    });
-    const match = stdout.match(
-      /([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/
-    );
-    return match ? match[1].toLowerCase() : null;
-  } catch {
-    return null;
-  }
+  const match = (await readActivePowerScheme()).match(
+    /([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/
+  );
+  return match ? match[1].toLowerCase() : null;
 }
 
 async function queryPowerSettingAcDc(
@@ -453,221 +453,184 @@ async function applyPowerSettingTweak(
   return { backupId: bkp.id };
 }
 
+const DISPLAY_CLASS =
+  'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}';
+
+async function readAmdAdapters(): Promise<{ key: string; ulps: RegValue | undefined }[]> {
+  const [display] = await readKeys([{ key: DISPLAY_CLASS, children: true }]);
+  return Object.entries(display?.children ?? {})
+    .filter(([name, v]) => /^\d{4}$/.test(name) && /AMD|ATI|Radeon/i.test(`${v.providername ?? ''} ${v.driverdesc ?? ''}`))
+    .map(([name, v]) => ({ key: `${DISPLAY_CLASS}\\${name}`, ulps: v.enableulps }));
+}
+
+async function readMemoryCompression(): Promise<boolean> {
+  const out = await wmiCall<{ CmdletOutput?: { MemoryCompression?: boolean } }>(
+    'root\\Microsoft\\Windows\\PS_MMAgent',
+    'PS_MMAgent',
+    'Get'
+  );
+  const on = out?.CmdletOutput?.MemoryCompression;
+  if (typeof on !== 'boolean') throw new Error('PS_MMAgent nie podał stanu kompresji pamięci.');
+  return on;
+}
+
+/** Asks the engine directly: getTelemetryTasks() may answer from a cache older than the last change. */
+async function readTelemetryTaskStates(): Promise<Record<string, string>> {
+  try {
+    return await engine.call<Record<string, string>>('task_states', {
+      paths: TELEMETRY_TASKS_CATALOG.map((t) => t.path),
+    });
+  } catch {
+    const { getTelemetryTasks } = await import('./startup-processes');
+    return Object.fromEntries((await getTelemetryTasks()).map((t) => [t.path, t.state]));
+  }
+}
+
+async function hibernationFileExists(): Promise<boolean> {
+  return fs.stat('C:\\hiberfil.sys').then(
+    () => true,
+    (err: NodeJS.ErrnoException) => err.code !== 'ENOENT'
+  );
+}
+
+const HKCU_CV = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion';
+const HKLM_CV = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion';
+const CONTROL = 'HKLM\\SYSTEM\\CurrentControlSet\\Control';
+const POLICIES = 'HKLM\\SOFTWARE\\Policies\\Microsoft';
+const MM_PROFILE = 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile';
+
+const LIVE_STATE_KEYS = {
+  gameBar: 'HKCU\\Software\\Microsoft\\GameBar',
+  gameDvr: `${HKCU_CV}\\GameDVR`,
+  gameStore: 'HKCU\\System\\GameConfigStore',
+  graphics: `${CONTROL}\\GraphicsDrivers`,
+  mmProfile: MM_PROFILE,
+  mmGames: `${MM_PROFILE}\\Tasks\\Games`,
+  mouse: 'HKCU\\Control Panel\\Mouse',
+  keyboard: 'HKCU\\Control Panel\\Keyboard',
+  stickyKeys: 'HKCU\\Control Panel\\Accessibility\\StickyKeys',
+  desktop: 'HKCU\\Control Panel\\Desktop',
+  windowMetrics: 'HKCU\\Control Panel\\Desktop\\WindowMetrics',
+  kernel: `${CONTROL}\\Session Manager\\kernel`,
+  sessionPower: `${CONTROL}\\Session Manager\\Power`,
+  power: `${CONTROL}\\Power`,
+  powerThrottling: `${CONTROL}\\Power\\PowerThrottling`,
+  priority: `${CONTROL}\\PriorityControl`,
+  fileSystem: `${CONTROL}\\FileSystem`,
+  dwm: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm',
+  backgroundApps: `${HKCU_CV}\\BackgroundAccessApplications`,
+  classicMenu: WIN11_CLSID_INPROC,
+  explorer: `${HKCU_CV}\\Explorer\\Advanced`,
+  taskbarDev: `${HKCU_CV}\\Explorer\\Advanced\\TaskbarDeveloperSettings`,
+  serialize: `${HKCU_CV}\\Explorer\\Serialize`,
+  allFolders: 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\\AllFolders\\Shell',
+  themes: `${HKCU_CV}\\Themes\\Personalize`,
+  advertising: `${HKCU_CV}\\AdvertisingInfo`,
+  telemetry: `${POLICIES}\\Windows\\DataCollection`,
+  deliveryPolicy: `${POLICIES}\\Windows\\DeliveryOptimization`,
+  deliveryConfig: `${HKLM_CV}\\DeliveryOptimization\\Config`,
+  windowsUpdate: `${POLICIES}\\Windows\\WindowsUpdate`,
+  windowsUpdateAu: `${POLICIES}\\Windows\\WindowsUpdate\\AU`,
+  copilotMachine: `${POLICIES}\\Windows\\WindowsCopilot`,
+  copilotUser: 'HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot',
+  windowsAi: `${POLICIES}\\Windows\\WindowsAI`,
+  edge: `${POLICIES}\\Edge`,
+  paint: `${HKLM_CV}\\Policies\\Paint`,
+  notepad: 'HKLM\\SOFTWARE\\Policies\\WindowsNotepad',
+  explorerPolicy: 'HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer',
+  widgets: `${POLICIES}\\Dsh`,
+};
+
 async function readAllTweaksLiveState(): Promise<Record<string, boolean>> {
-  const taskPathsPs = TELEMETRY_TASKS_CATALOG.map(
-    (t) => `'${t.path.replace(/'/g, "''")}'`
-  ).join(',');
-
-  const psScript = `
-function Get-RegVal($path, $name) {
+  const ids = Object.keys(LIVE_STATE_KEYS) as (keyof typeof LIVE_STATE_KEYS)[];
   try {
-    $obj = Get-ItemProperty -Path $path -Name $name -ErrorAction Stop
-    return $obj.$name
-  } catch { return $null }
-}
+    const [keys, xboxKeys, scheme, unparking, usb, aspm, compressionOff, gpus, amd, tasks, hiberFile] =
+      await Promise.all([
+        readKeys(Object.values(LIVE_STATE_KEYS)),
+        readKeys(XBOX_SERVICES.map((svc) => `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${svc}`)),
+        readActivePowerScheme(),
+        queryPowerSettingAcDc(SUB_PROCESSOR, SET_CPMINCORES),
+        queryPowerSettingAcDc(SUB_USB, SET_USB_SUSPEND),
+        queryPowerSettingAcDc(SUB_PCIE, SET_PCIE_ASPM),
+        readMemoryCompression().then((on) => !on, () => false),
+        pciGpus().catch(() => []),
+        readAmdAdapters().catch(() => []),
+        readTelemetryTaskStates().catch(() => ({})),
+        hibernationFileExists(),
+      ]);
 
-function Get-PowerVal($sub, $set) {
-  try {
-    $out = (powercfg /query SCHEME_CURRENT $sub $set 2>$null) -join "\`n"
-    if ($out -match 'AC[^:\\r\\n]*:\\s*0x([0-9a-fA-F]+)') {
-      return [Convert]::ToInt32($Matches[1], 16)
-    }
-  } catch {}
-  return $null
-}
+    const raw = (id: (typeof ids)[number], name: string): RegValue | undefined =>
+      keys[ids.indexOf(id)]?.values[name.toLowerCase()];
+    /** null when the value is missing: a missing value never equals a number below. */
+    const num = (id: (typeof ids)[number], name: string): number | null => {
+      const v = raw(id, name);
+      return v === undefined ? null : Number(v);
+    };
+    const str = (id: (typeof ids)[number], name: string): string => String(raw(id, name) ?? '');
+    const atMost = (v: number | null, max: number): boolean => v !== null && v <= max;
+    const atLeast = (v: number | null, min: number): boolean => v !== null && v >= min;
 
-$activePower = ''
-try { $activePower = (powercfg /getactivescheme 2>$null) -join ' ' } catch {}
-$isUltimate = ($activePower -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate|Najwy|High performance|Wysoka wydajno')
+    const gameMode = num('gameBar', 'AutoGameModeEnabled');
+    const hibernate = num('power', 'HibernateEnabled');
+    const menuDelay = str('desktop', 'MenuShowDelay');
+    const taskStates = Object.values(tasks);
+    const existing = taskStates.filter((s) => s === 'Ready' || s === 'Running' || s === 'Disabled').length;
+    const disabled = taskStates.filter((s) => s === 'Disabled').length;
 
-$cpMin = Get-PowerVal '54533251-82be-4824-96c1-47b60b740d00' '0cc5b647-c1df-4637-891a-dec35c318583'
-$usbSus = Get-PowerVal '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
-$pcieAspm = Get-PowerVal '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5'
-
-$gameModeVal = Get-RegVal 'HKCU:\\Software\\Microsoft\\GameBar' 'AutoGameModeEnabled'
-$gameModeOn = ($null -eq $gameModeVal) -or ([int]$gameModeVal -eq 1)
-
-$dvrAppCap = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' 'AppCaptureEnabled'
-$dvrStore = Get-RegVal 'HKCU:\\System\\GameConfigStore' 'GameDVR_Enabled'
-$dvrOff = ($null -ne $dvrAppCap -and [int]$dvrAppCap -eq 0) -or ($null -ne $dvrStore -and [int]$dvrStore -eq 0)
-
-$hagsVal = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' 'HwSchMode'
-$sysResp = Get-RegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' 'SystemResponsiveness'
-$gamesPrio = Get-RegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games' 'Priority'
-
-$mouseSpeed = Get-RegVal 'HKCU:\\Control Panel\\Mouse' 'MouseSpeed'
-$fseMode = Get-RegVal 'HKCU:\\System\\GameConfigStore' 'GameDVR_FSEBehaviorMode'
-$fseHonor = Get-RegVal 'HKCU:\\System\\GameConfigStore' 'GameDVR_HonorUserFSEBehaviorMode'
-$timerReq = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel' 'GlobalTimerResolutionRequests'
-
-$xboxDisabledCount = 0
-foreach ($svc in @('XblAuthManager','XblGameSave','XboxNetApiSvc','XboxGipSvc')) {
-  $st = Get-RegVal "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\$svc" 'Start'
-  if ($null -ne $st -and [int]$st -eq 4) { $xboxDisabledCount++ }
-}
-
-$ramCompOff = $false
-try {
-  $mm = Get-MMAgent -ErrorAction Stop
-  $ramCompOff = ($mm.MemoryCompression -eq $false)
-} catch {}
-
-$hiberboot = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' 'HiberbootEnabled'
-$bgDisabled = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications' 'GlobalUserDisabled'
-$classicMenu = Test-Path 'HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32'
-$endTask = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' 'TaskbarEndTask'
-$transparency = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' 'EnableTransparency'
-$minAnim = Get-RegVal 'HKCU:\\Control Panel\\Desktop\\WindowMetrics' 'MinAnimate'
-$telemetry = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection' 'AllowTelemetry'
-$advId = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo' 'Enabled'
-$doPol = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization' 'DODownloadMode'
-$doCfg = Get-RegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config' 'DODownloadMode'
-$noAutoReboot = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU' 'NoAutoRebootWithLoggedOnUsers'
-
-# --- New AI (4) ---
-$copilotLm = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot' 'TurnOffWindowsCopilot'
-$copilotCu = Get-RegVal 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot' 'TurnOffWindowsCopilot'
-$recallAllow = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI' 'AllowRecallEnablement'
-$edgeSidebar = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' 'HubsSidebarEnabled'
-$paintCoc = Get-RegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint' 'DisableCocreator'
-$notepadAi = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\WindowsNotepad' 'DisableAIFeatures'
-$searchBoxOff = Get-RegVal 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer' 'DisableSearchBoxSuggestions'
-$newsOff = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh' 'AllowNewsAndInterests'
-
-# --- New Pro Gaming Latency & GPU (7) ---
-$pwrThrot = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling' 'PowerThrottlingOff'
-$win32Prio = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl' 'Win32PrioritySeparation'
-$mpoVal = Get-RegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\Dwm' 'OverlayTestMode'
-$stickyFlags = Get-RegVal 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' 'Flags'
-$kbDelay = Get-RegVal 'HKCU:\\Control Panel\\Keyboard' 'KeyboardDelay'
-$kbSpeed = Get-RegVal 'HKCU:\\Control Panel\\Keyboard' 'KeyboardSpeed'
-
-$hasPcieGpu = $false
-$gpuMsiOn = $false
-try {
-  $gpuSearcher = [wmisearcher]'SELECT PNPDeviceID FROM Win32_VideoController'
-  foreach ($g in $gpuSearcher.Get()) {
-    $pnp = [string]$g['PNPDeviceID']
-    if ($pnp -like 'PCI\\*') {
-      $hasPcieGpu = $true
-      $msiPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\$pnp\\Device Parameters\\Interrupt Management\\MessageSignaledInterruptProperties"
-      $msiVal = Get-RegVal $msiPath 'MSISupported'
-      if ($null -ne $msiVal -and [int]$msiVal -eq 1) { $gpuMsiOn = $true; break }
-    }
-  }
-} catch {}
-
-$hasAmdGpu = $false
-$amdUlpsOff = $false
-try {
-  $dispKeys = Get-ChildItem -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\\d{4}$' }
-  foreach ($dk in $dispKeys) {
-    $props = Get-ItemProperty -Path $dk.PSPath -ErrorAction SilentlyContinue
-    $desc = "$($props.ProviderName) $($props.DriverDesc)"
-    if ($desc -match 'AMD|ATI|Radeon') {
-      $hasAmdGpu = $true
-      if ($null -ne $props.EnableULPS -and [int]$props.EnableULPS -eq 0) { $amdUlpsOff = $true }
-    }
-  }
-} catch {}
-
-# --- Hibernation (1) ---
-$hiberEnabled = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' 'HibernateEnabled'
-$hiberFileExists = $false
-try { $hiberFileExists = [System.IO.File]::Exists('C:\\hiberfil.sys') } catch {}
-$hiberOff = ($null -ne $hiberEnabled -and [int]$hiberEnabled -eq 0) -or ($null -eq $hiberEnabled -and -not $hiberFileExists)
-
-# --- Windows Update Policies (2) ---
-$wuDeferFeat = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' 'DeferFeatureUpdates'
-$wuDeferDays = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' 'DeferFeatureUpdatesPeriodInDays'
-$wuExclDrv = Get-RegVal 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' 'ExcludeWUDriversInQualityUpdate'
-
-# --- Explorer & UX (6) ---
-$hideExt = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' 'HideFileExt'
-$hiddenFiles = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' 'Hidden'
-$startupDelay = Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize' 'StartupDelayInMSec'
-$folderType = Get-RegVal 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\\AllFolders\\Shell' 'FolderType'
-$menuDelay = Get-RegVal 'HKCU:\\Control Panel\\Desktop' 'MenuShowDelay'
-$longPaths = Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem' 'LongPathsEnabled'
-
-# --- Telemetry Scheduled Tasks (1) via fast COM Schedule.Service ---
-$taskExist = 0
-$taskDis = 0
-try {
-  $sched = New-Object -ComObject Schedule.Service
-  $sched.Connect()
-  foreach ($full in @(${taskPathsPs})) {
-    $idx = $full.LastIndexOf('\\')
-    if ($idx -gt 0) {
-      $dir = $full.Substring(0, $idx)
-      $tn = $full.Substring($idx + 1)
-      try {
-        $t = $sched.GetFolder($dir).GetTask($tn)
-        $taskExist++
-        if (-not $t.Enabled) { $taskDis++ }
-      } catch {}
-    }
-  }
-} catch {}
-$tasksDisabled = ($taskExist -gt 0) -and ($taskDis -ge [Math]::Ceiling($taskExist * 0.6))
-
-[PSCustomObject]@{
-  '_hasAmdGpu' = [bool]$hasAmdGpu
-  '_hasPcieGpu' = [bool]$hasPcieGpu
-  'ultimate-power-plan' = [bool]$isUltimate
-  'cpu-core-unparking' = ($null -ne $cpMin -and $cpMin -ge 100)
-  'disable-usb-selective-suspend' = ($null -ne $usbSus -and $usbSus -eq 0)
-  'disable-pcie-aspm' = ($null -ne $pcieAspm -and $pcieAspm -eq 0)
-  'disable-hibernation' = [bool]$hiberOff
-  'game-mode' = [bool]$gameModeOn
-  'disable-game-dvr' = [bool]$dvrOff
-  'hardware-gpu-scheduling' = ($null -ne $hagsVal -and [int]$hagsVal -eq 2)
-  'mmcss-gaming-priority' = ($null -ne $sysResp -and [int]$sysResp -le 10 -and $null -ne $gamesPrio -and [int]$gamesPrio -ge 6)
-  'disable-power-throttling' = ($null -ne $pwrThrot -and [int]$pwrThrot -eq 1)
-  'win32-priority-separation' = ($null -ne $win32Prio -and [int]$win32Prio -eq 38)
-  'disable-mpo' = ($null -ne $mpoVal -and [int]$mpoVal -eq 5)
-  'gpu-msi-mode' = [bool]$gpuMsiOn
-  'disable-sticky-keys' = ([string]$stickyFlags -eq '506')
-  'optimize-keyboard-latency' = ([string]$kbDelay -eq '0' -and [string]$kbSpeed -eq '31')
-  'amd-disable-ulps' = [bool]$amdUlpsOff
-  'disable-mouse-acceleration' = ([string]$mouseSpeed -eq '0')
-  'disable-fullscreen-optimizations' = ($null -ne $fseMode -and [int]$fseMode -eq 2 -and $null -ne $fseHonor -and [int]$fseHonor -eq 1)
-  'kernel-timer-resolution' = ($null -ne $timerReq -and [int]$timerReq -eq 1)
-  'disable-xbox-services' = ($xboxDisabledCount -ge 2)
-  'disable-ram-compression' = [bool]$ramCompOff
-  'disable-fast-startup' = ($null -ne $hiberboot -and [int]$hiberboot -eq 0)
-  'disable-background-apps' = ($null -ne $bgDisabled -and [int]$bgDisabled -eq 1)
-  'disable-explorer-startup-delay' = ($null -ne $startupDelay -and [int]$startupDelay -eq 0)
-  'enable-long-paths' = ($null -ne $longPaths -and [int]$longPaths -eq 1)
-  'win11-classic-context-menu' = [bool]$classicMenu
-  'win11-taskbar-end-task' = ($null -ne $endTask -and [int]$endTask -eq 1)
-  'show-file-extensions' = ($null -ne $hideExt -and [int]$hideExt -eq 0)
-  'show-hidden-files' = ($null -ne $hiddenFiles -and [int]$hiddenFiles -eq 1)
-  'disable-explorer-folder-discovery' = ([string]$folderType -eq 'NotSpecified')
-  'reduce-visual-effects' = ($null -ne $transparency -and [int]$transparency -eq 0 -and [string]$minAnim -eq '0')
-  'reduce-menu-show-delay' = ($null -ne $menuDelay -and ([string]$menuDelay -match '^\\d+$') -and [int]$menuDelay -le 50)
-  'disable-telemetry' = ($null -ne $telemetry -and [int]$telemetry -eq 0)
-  'disable-advertising-id' = ($null -ne $advId -and [int]$advId -eq 0)
-  'disable-telemetry-tasks' = [bool]$tasksDisabled
-  'disable-delivery-optimization' = (($null -ne $doPol -and [int]$doPol -eq 0) -or ($null -ne $doCfg -and [int]$doCfg -eq 0))
-  'defer-windows-update-reboots' = ($null -ne $noAutoReboot -and [int]$noAutoReboot -eq 1)
-  'wu-security-only' = ($null -ne $wuDeferFeat -and [int]$wuDeferFeat -eq 1 -and $null -ne $wuDeferDays -and [int]$wuDeferDays -ge 180)
-  'wu-exclude-drivers' = ($null -ne $wuExclDrv -and [int]$wuExclDrv -eq 1)
-  'disable-windows-copilot' = (($null -ne $copilotLm -and [int]$copilotLm -eq 1) -or ($null -ne $copilotCu -and [int]$copilotCu -eq 1))
-  'disable-windows-recall' = ($null -ne $recallAllow -and [int]$recallAllow -eq 0)
-  'disable-apps-ai' = ($null -ne $edgeSidebar -and [int]$edgeSidebar -eq 0 -and $null -ne $paintCoc -and [int]$paintCoc -eq 1 -and $null -ne $notepadAi -and [int]$notepadAi -eq 1)
-  'disable-bing-widgets' = ($null -ne $searchBoxOff -and [int]$searchBoxOff -eq 1 -and $null -ne $newsOff -and [int]$newsOff -eq 0)
-} | ConvertTo-Json -Compress
-`;
-
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 10000, windowsHide: true, maxBuffer: PS_MAX_BUFFER }
-    );
-    const parsed = JSON.parse(stdout.trim()) as Record<string, boolean>;
-    return parsed || {};
+    return {
+      _hasAmdGpu: amd.length > 0,
+      _hasPcieGpu: gpus.length > 0,
+      'ultimate-power-plan':
+        /e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate|Najwy|High performance|Wysoka wydajno/i.test(scheme),
+      'cpu-core-unparking': atLeast(unparking.acValue ?? null, 100),
+      'disable-usb-selective-suspend': usb.acValue === 0,
+      'disable-pcie-aspm': aspm.acValue === 0,
+      'disable-hibernation': hibernate === null ? !hiberFile : hibernate === 0,
+      'game-mode': gameMode === null || gameMode === 1,
+      'disable-game-dvr': num('gameDvr', 'AppCaptureEnabled') === 0 || num('gameStore', 'GameDVR_Enabled') === 0,
+      'hardware-gpu-scheduling': num('graphics', 'HwSchMode') === 2,
+      'mmcss-gaming-priority': atMost(num('mmProfile', 'SystemResponsiveness'), 10) && atLeast(num('mmGames', 'Priority'), 6),
+      'disable-power-throttling': num('powerThrottling', 'PowerThrottlingOff') === 1,
+      'win32-priority-separation': num('priority', 'Win32PrioritySeparation') === 38,
+      'disable-mpo': num('dwm', 'OverlayTestMode') === 5,
+      'gpu-msi-mode': gpus.some((g) => g.msi === true),
+      'disable-sticky-keys': str('stickyKeys', 'Flags') === '506',
+      'optimize-keyboard-latency': str('keyboard', 'KeyboardDelay') === '0' && str('keyboard', 'KeyboardSpeed') === '31',
+      'amd-disable-ulps': amd.some((a) => a.ulps !== undefined && Number(a.ulps) === 0),
+      'disable-mouse-acceleration': str('mouse', 'MouseSpeed') === '0',
+      'disable-fullscreen-optimizations':
+        num('gameStore', 'GameDVR_FSEBehaviorMode') === 2 && num('gameStore', 'GameDVR_HonorUserFSEBehaviorMode') === 1,
+      'kernel-timer-resolution': num('kernel', 'GlobalTimerResolutionRequests') === 1,
+      'disable-xbox-services': xboxKeys.filter((k) => k?.values.start === 4).length >= 2,
+      'disable-ram-compression': compressionOff,
+      'disable-fast-startup': num('sessionPower', 'HiberbootEnabled') === 0,
+      'disable-background-apps': num('backgroundApps', 'GlobalUserDisabled') === 1,
+      'disable-explorer-startup-delay': num('serialize', 'StartupDelayInMSec') === 0,
+      'enable-long-paths': num('fileSystem', 'LongPathsEnabled') === 1,
+      'win11-classic-context-menu': keys[ids.indexOf('classicMenu')] !== null,
+      'win11-taskbar-end-task': num('taskbarDev', 'TaskbarEndTask') === 1,
+      'show-file-extensions': num('explorer', 'HideFileExt') === 0,
+      'show-hidden-files': num('explorer', 'Hidden') === 1,
+      'disable-explorer-folder-discovery': str('allFolders', 'FolderType').toLowerCase() === 'notspecified',
+      'reduce-visual-effects': num('themes', 'EnableTransparency') === 0 && str('windowMetrics', 'MinAnimate') === '0',
+      'reduce-menu-show-delay': /^\d+$/.test(menuDelay) && Number(menuDelay) <= 50,
+      'disable-telemetry': num('telemetry', 'AllowTelemetry') === 0,
+      'disable-advertising-id': num('advertising', 'Enabled') === 0,
+      'disable-telemetry-tasks': existing > 0 && disabled >= Math.ceil(existing * 0.6),
+      'disable-delivery-optimization':
+        num('deliveryPolicy', 'DODownloadMode') === 0 || num('deliveryConfig', 'DODownloadMode') === 0,
+      'defer-windows-update-reboots': num('windowsUpdateAu', 'NoAutoRebootWithLoggedOnUsers') === 1,
+      'wu-security-only':
+        num('windowsUpdate', 'DeferFeatureUpdates') === 1 && atLeast(num('windowsUpdate', 'DeferFeatureUpdatesPeriodInDays'), 180),
+      'wu-exclude-drivers': num('windowsUpdate', 'ExcludeWUDriversInQualityUpdate') === 1,
+      'disable-windows-copilot':
+        num('copilotMachine', 'TurnOffWindowsCopilot') === 1 || num('copilotUser', 'TurnOffWindowsCopilot') === 1,
+      'disable-windows-recall': num('windowsAi', 'AllowRecallEnablement') === 0,
+      'disable-apps-ai':
+        num('edge', 'HubsSidebarEnabled') === 0 && num('paint', 'DisableCocreator') === 1 && num('notepad', 'DisableAIFeatures') === 1,
+      'disable-bing-widgets':
+        num('explorerPolicy', 'DisableSearchBoxSuggestions') === 1 && num('widgets', 'AllowNewsAndInterests') === 0,
+    };
   } catch {
     return {};
   }
@@ -1379,24 +1342,7 @@ async function applyRamCompressionTweak(
   tweak: TweakDefinition,
   enabled: boolean
 ): Promise<{ backupId: string }> {
-  let prevCompression = true;
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        '(Get-MMAgent).MemoryCompression',
-      ],
-      { timeout: 6000, windowsHide: true }
-    );
-    prevCompression = stdout.trim().toLowerCase() !== 'false';
-  } catch {
-    prevCompression = true;
-  }
+  const prevCompression = await readMemoryCompression().catch(() => true);
 
   const bkp = await recordBackup({
     type: 'tweak',
@@ -1528,30 +1474,14 @@ async function applyGpuMsiModeTweak(
   tweak: TweakDefinition,
   enabled: boolean
 ): Promise<{ backupId: string }> {
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
-      "Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\\*' } | Select-Object -ExpandProperty PNPDeviceID",
-    ],
-    { timeout: 6000, windowsHide: true }
-  );
+  const gpus = await pciGpus();
 
-  const pnpIds = stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => /^PCI\\/i.test(l));
-
-  if (pnpIds.length === 0) {
+  if (gpus.length === 0) {
     throw new Error('Nie wykryto karty graficznej PCIe obsługującej tryb MSI.');
   }
 
-  const specs: RegWriteSpec[] = pnpIds.map((pnpId) => ({
-    key: `HKLM\\SYSTEM\\CurrentControlSet\\Enum\\${pnpId}\\Device Parameters\\Interrupt Management\\MessageSignaledInterruptProperties`,
+  const specs: RegWriteSpec[] = gpus.map((gpu) => ({
+    key: msiKey(gpu.pnpId),
     name: 'MSISupported',
     type: 'REG_DWORD',
     value: enabled ? '1' : '0',
@@ -1564,26 +1494,7 @@ async function applyAmdDisableUlpsTweak(
   tweak: TweakDefinition,
   enabled: boolean
 ): Promise<{ backupId: string }> {
-  const psFind = `
-$classPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}'
-Get-ChildItem -Path $classPath -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\\d{4}$' } | ForEach-Object {
-  $p = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue
-  $desc = "$($p.ProviderName) $($p.DriverDesc)"
-  if ($desc -match 'AMD|ATI|Radeon') {
-    Write-Output "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\$($_.PSChildName)"
-  }
-}
-`;
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psFind],
-    { timeout: 6000, windowsHide: true }
-  );
-
-  const keys = stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith('HKLM\\'));
+  const keys = (await readAmdAdapters()).map((a) => a.key);
 
   if (keys.length === 0) {
     throw new Error(
@@ -1640,37 +1551,12 @@ async function applyTelemetryTasksTweak(
     (t) => `'${t.path.replace(/'/g, "''")}'`
   ).join(',');
 
-  // 1. Read previous states first via fast COM Schedule.Service BEFORE modifying tasks
-  const readScript = `
-$prev = @{}
-try {
-  $sched = New-Object -ComObject Schedule.Service
-  $sched.Connect()
-  foreach ($full in @(${taskPathsPs})) {
-    $idx = $full.LastIndexOf('\\')
-    if ($idx -gt 0) {
-      $dir = $full.Substring(0, $idx)
-      $tn = $full.Substring($idx + 1)
-      try {
-        $t = $sched.GetFolder($dir).GetTask($tn)
-        $prev[$full] = if ($t.Enabled) { 'Ready' } else { 'Disabled' }
-      } catch {}
-    }
-  }
-} catch {}
-ConvertTo-Json -InputObject $prev -Compress
-`;
-
-  let prevStates: Record<string, string> = {};
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', readScript],
-      { timeout: 8000, windowsHide: true }
-    );
-    prevStates = JSON.parse(stdout.trim() || '{}') as Record<string, string>;
-  } catch {
-    prevStates = {};
+  // 1. Read previous states BEFORE modifying tasks
+  const states = await readTelemetryTaskStates().catch(() => ({}));
+  const prevStates: Record<string, string> = {};
+  for (const [task, state] of Object.entries(states)) {
+    if (state === 'Disabled') prevStates[task] = 'Disabled';
+    else if (state === 'Ready' || state === 'Running') prevStates[task] = 'Ready';
   }
 
   const backup = await recordBackup({

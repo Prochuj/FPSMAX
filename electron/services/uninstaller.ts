@@ -12,6 +12,7 @@ import type {
 } from '../../src/shared/types';
 import { addActionLog } from './backup-manager';
 import { engine } from './engine';
+import { readKeys, type RegValue } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -119,101 +120,76 @@ async function readIcons(files: [path: string, index: number][]): Promise<(strin
   });
 }
 
+const UNINSTALL_ROOTS: [source: InstalledProgram['source'], key: string][] = [
+  ['registry-64', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+  ['registry-32', 'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+  ['registry-user', 'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+];
+
+const regText = (value: RegValue | undefined): string => String(value ?? '').trim();
+
+/** Windows Installer keeps the icon under the product code with its digits reordered. */
+function installerIconKeys(productCode: string): string[] {
+  if (!/^\{[0-9A-F-]{36}\}$/i.test(productCode)) return [];
+  const hex = productCode.replace(/[{}-]/g, '');
+  const order = [7, 6, 5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 15, 14, 13, 12];
+  for (let i = 16; i < 32; i += 2) order.push(i + 1, i);
+  const packed = order.map((i) => hex[i]).join('');
+  return ['HKLM\\SOFTWARE\\Classes', 'HKCU\\SOFTWARE\\Microsoft'].map(
+    (root) => `${root}\\Installer\\Products\\${packed}`
+  );
+}
+
 async function fetchInstalledProgramsInternal(): Promise<InstalledProgram[]> {
-  const script = `
-    $sources = @(
-      @{ Path = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; Source = 'registry-64' },
-      @{ Path = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; Source = 'registry-32' },
-      @{ Path = 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; Source = 'registry-user' }
-    )
-    $list = New-Object System.Collections.Generic.List[object]
-    foreach ($s in $sources) {
-      $items = Get-ItemProperty -Path $s.Path -ErrorAction SilentlyContinue
-      foreach ($it in $items) {
-        $name = [string]$it.DisplayName
-        if ([string]::IsNullOrWhiteSpace($name)) { continue }
-        if ($it.SystemComponent -eq 1) { continue }
-        if (-not [string]::IsNullOrWhiteSpace([string]$it.ParentKeyName)) { continue }
-        $uninstall = [string]$it.UninstallString
-        $quiet = [string]$it.QuietUninstallString
-        if ([string]::IsNullOrWhiteSpace($uninstall) -and [string]::IsNullOrWhiteSpace($quiet)) { continue }
-
-        $sizeKb = 0
-        try { if ($null -ne $it.EstimatedSize) { $sizeKb = [int]$it.EstimatedSize } } catch {}
-
-        $icon = [Environment]::ExpandEnvironmentVariables([string]$it.DisplayIcon)
-        if (-not $icon -and $it.PSChildName -match '^\\{[0-9A-Fa-f-]{36}\\}$') {
-          # Windows Installer keeps the icon under the product code with its digits reordered
-          $hex = $it.PSChildName -replace '[{}-]', ''
-          $packed = -join (7,6,5,4,3,2,1,0,11,10,9,8,15,14,13,12,17,16,19,18,21,20,23,22,25,24,27,26,29,28,31,30 | ForEach-Object { $hex[$_] })
-          foreach ($root in 'HKLM:\\SOFTWARE\\Classes', 'HKCU:\\SOFTWARE\\Microsoft') {
-            if (-not $icon) { $icon = [string](Get-ItemProperty "$root\\Installer\\Products\\$packed" -ErrorAction SilentlyContinue).ProductIcon }
-          }
-        }
-
-        $list.Add([PSCustomObject]@{
-          iconPath = $icon
-          id = "$($s.Source):$($it.PSChildName)"
-          name = $name.Trim()
-          publisher = ([string]$it.Publisher).Trim()
-          version = ([string]$it.DisplayVersion).Trim()
-          installDate = ([string]$it.InstallDate).Trim()
-          estimatedSizeKb = $sizeKb
-          installLocation = ([string]$it.InstallLocation).Trim()
-          uninstallString = $uninstall.Trim()
-          quietUninstallString = $quiet.Trim()
-          source = $s.Source
-        })
-      }
-    }
-    $list | ConvertTo-Json -Depth 3 -Compress
-  `;
-
-  const res = await runPowerShell(script, 15000);
-  if (!res.ok || !res.stdout) return [];
-
   try {
-    const raw = JSON.parse(res.stdout) as unknown;
-    const arr = Array.isArray(raw) ? raw : [raw];
+    const roots = await readKeys(UNINSTALL_ROOTS.map(([, key]) => ({ key, children: true })));
     const dedup = new Map<string, InstalledProgram>();
     const iconPaths = new Map<InstalledProgram, string>();
+    const iconKeys = new Map<InstalledProgram, string[]>();
 
-    for (const item of arr) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const name = String(rec.name ?? '').trim();
-      if (!name) continue;
+    for (const [i, [source]] of UNINSTALL_ROOTS.entries()) {
+      for (const [subkey, v] of Object.entries(roots[i]?.children ?? {})) {
+        const name = regText(v.displayname);
+        const uninstallString = regText(v.uninstallstring);
+        const quietUninstallString = regText(v.quietuninstallstring) || undefined;
+        if (!name || regText(v.systemcomponent) === '1' || regText(v.parentkeyname)) continue;
+        if (!uninstallString && !quietUninstallString) continue;
 
-      const version = String(rec.version ?? '').trim();
-      const sourceRaw = String(rec.source ?? 'registry-64');
-      const source: InstalledProgram['source'] =
-        sourceRaw === 'registry-32' || sourceRaw === 'registry-user'
-          ? sourceRaw
-          : 'registry-64';
+        const version = regText(v.displayversion);
+        const program: InstalledProgram = {
+          id: `${source}:${subkey}`,
+          name,
+          publisher: regText(v.publisher) || 'Nieznany wydawca',
+          version,
+          installDate: formatInstallDate(regText(v.installdate)),
+          estimatedSizeKb: Math.max(0, Number(v.estimatedsize) || 0),
+          installLocation: regText(v.installlocation),
+          uninstallString,
+          quietUninstallString,
+          source,
+        };
 
-      const program: InstalledProgram = {
-        id: String(rec.id ?? `${source}:${name}`),
-        name,
-        publisher: String(rec.publisher ?? '').trim() || 'Nieznany wydawca',
-        version,
-        installDate: formatInstallDate(String(rec.installDate ?? '')),
-        estimatedSizeKb: Math.max(0, Number(rec.estimatedSizeKb) || 0),
-        installLocation: String(rec.installLocation ?? '').trim(),
-        uninstallString: String(rec.uninstallString ?? '').trim(),
-        quietUninstallString: String(rec.quietUninstallString ?? '').trim() || undefined,
-        source,
-      };
+        // Installers often store %variables% as plain REG_SZ, which the registry does not expand
+        const icon = regText(v.displayicon).replace(/%([^%]+)%/g, (raw, env) => process.env[env] ?? raw);
+        iconPaths.set(program, icon);
+        if (!icon) iconKeys.set(program, installerIconKeys(subkey));
 
-      iconPaths.set(program, String(rec.iconPath ?? ''));
-
-      const dedupKey = `${name.toLowerCase()}::${version.toLowerCase()}`;
-      const existing = dedup.get(dedupKey);
-      if (
-        !existing ||
-        (program.estimatedSizeKb > existing.estimatedSizeKb && program.uninstallString)
-      ) {
-        dedup.set(dedupKey, program);
+        const dedupKey = `${name.toLowerCase()}::${version.toLowerCase()}`;
+        const existing = dedup.get(dedupKey);
+        if (
+          !existing ||
+          (program.estimatedSizeKb > existing.estimatedSizeKb && program.uninstallString)
+        ) {
+          dedup.set(dedupKey, program);
+        }
       }
+    }
+
+    const products = await readKeys([...iconKeys.values()].flat());
+    let next = 0;
+    for (const [program, keys] of iconKeys) {
+      const found = products.slice(next, (next += keys.length)).map((p) => regText(p?.values.producticon));
+      iconPaths.set(program, found.find(Boolean) ?? '');
     }
 
     cachedPrograms = Array.from(dedup.values()).sort((a, b) =>

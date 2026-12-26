@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ActionResult, AdminStatus } from '../../src/shared/types';
+import { isElevated } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,51 +36,22 @@ async function checkElevation(): Promise<boolean> {
       return cachedIsAdmin;
     }
 
-    // Fast native check (~20ms): `net session` succeeds with exit code 0 only when elevated
     try {
-      await execFileAsync('net.exe', ['session'], {
-        timeout: 3000,
-        windowsHide: true,
-        maxBuffer: 256 * 1024,
-      });
-      cachedIsAdmin = true;
-      return true;
-    } catch (err: unknown) {
-      const stderr =
-        typeof err === 'object' && err !== null && 'stderr' in err
-          ? String((err as { stderr?: unknown }).stderr ?? '')
-          : '';
-      // Error 5 = Access Denied (definitely not elevated, no need to spawn PowerShell)
-      if (/error\s*5|odmowa|access is denied/i.test(stderr)) {
-        cachedIsAdmin = false;
-        return false;
+      const elevated = await isElevated();
+      if (typeof elevated === 'boolean') {
+        cachedIsAdmin = elevated;
+        return elevated;
       }
+    } catch {
+      // The engine could not start; ask Windows another way
     }
 
-    // Fallback when Server (LanmanServer) service is stopped: WindowsPrincipal check
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-Command',
-          '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
-        ],
-        {
-          timeout: 4500,
-          windowsHide: true,
-          maxBuffer: 256 * 1024,
-        }
-      );
-      cachedIsAdmin = stdout.trim().toLowerCase() === 'true';
-      return cachedIsAdmin;
-    } catch {
-      cachedIsAdmin = false;
-      return false;
-    }
+    // `net session` succeeds only when elevated
+    cachedIsAdmin = await execFileAsync('net.exe', ['session'], { timeout: 3000, windowsHide: true }).then(
+      () => true,
+      () => false
+    );
+    return cachedIsAdmin;
   })().finally(() => {
     elevationInFlight = null;
   });

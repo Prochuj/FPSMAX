@@ -14,6 +14,7 @@ import { isRunningAsAdmin } from './admin';
 import { addActionLog, getActionLogs } from './backup-manager';
 import { getBiosHardwareInfo } from './bios-hardware';
 import { getAutoBoostStatus } from './game-booster';
+import { CIMV2, wmi } from './native';
 import { getCachedDrives } from './telemetry';
 
 const execFileAsync = promisify(execFile);
@@ -483,36 +484,25 @@ async function collectDiskSummary(): Promise<DiagnosticDiskEntry[]> {
     }));
   }
 
-  try {
-    const ps = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-@(Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
-  $tot = if ($_.Size) { [double]$_.Size } else { 0 }
-  $free = if ($_.FreeSpace) { [double]$_.FreeSpace } else { 0 }
-  [PSCustomObject]@{
-    letter = $_.DeviceID
-    label = if ($_.VolumeName) { $_.VolumeName } else { 'Lokalny' }
-    fileSystem = if ($_.FileSystem) { $_.FileSystem } else { '—' }
-    totalGb = [Math]::Round($tot / 1GB, 1)
-    freeGb = [Math]::Round($free / 1GB, 1)
-    usedPercent = if ($tot -gt 0) { [Math]::Round((($tot - $free) / $tot) * 100, 1) } else { 0 }
-  }
-}) | ConvertTo-Json -Compress
-`;
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-      { timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 }
-    );
-    const trimmed = stdout.trim();
-    if (!trimmed) return [];
-    const parsed = JSON.parse(trimmed) as
-      | DiagnosticDiskEntry
-      | DiagnosticDiskEntry[];
-    return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return [];
-  }
+  const disks = await wmi<{
+    DeviceID: string;
+    VolumeName: string | null;
+    FileSystem: string | null;
+    Size: string | null;
+    FreeSpace: string | null;
+  }>(CIMV2, 'SELECT DeviceID, VolumeName, FileSystem, Size, FreeSpace FROM Win32_LogicalDisk WHERE DriveType=3').catch(() => []);
+  return disks.map((d) => {
+    const total = Number(d.Size ?? 0);
+    const free = Number(d.FreeSpace ?? 0);
+    return {
+      letter: d.DeviceID,
+      label: d.VolumeName || 'Lokalny',
+      fileSystem: d.FileSystem || '—',
+      totalGb: Number((total / 1024 ** 3).toFixed(1)),
+      freeGb: Number((free / 1024 ** 3).toFixed(1)),
+      usedPercent: total > 0 ? Number((((total - free) / total) * 100).toFixed(1)) : 0,
+    };
+  });
 }
 
 function collectNetworkSummary(): DiagnosticNetworkEntry[] {

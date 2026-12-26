@@ -7,6 +7,7 @@ import type {
 } from '../../src/shared/types';
 import { isRunningAsAdmin } from './admin';
 import { addActionLog } from './backup-manager';
+import { CIMV2, isPortable, pciGpus, readKeys, wmi } from './native';
 
 const execFileAsync = promisify(execFile);
 
@@ -218,211 +219,119 @@ function buildAntiCheatAssessment(info: {
   return { ready, notes };
 }
 
-// STRICTLY 100% READ-ONLY batched PowerShell hardware probe (<1.5s typical)
-const READ_ONLY_BIOS_PROBE_PS = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
+const TPM = 'root\\cimv2\\Security\\MicrosoftTpm';
+const DEVICE_GUARD = 'root\\Microsoft\\Windows\\DeviceGuard';
+const KNOWN_GPU = /NVIDIA|GeForce|RTX|GTX|Radeon|AMD|Intel.*Arc/i;
 
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+/** One class that fails must not hide the rest. */
+const rows = <T>(namespace: string, query: string): Promise<T[]> => wmi<T>(namespace, query).catch(() => []);
 
-$bb = Get-CimInstance -ClassName Win32_BaseBoard -Property Manufacturer,Product | Select-Object -First 1
-$bios = Get-CimInstance -ClassName Win32_BIOS -Property Manufacturer,SMBIOSBIOSVersion,ReleaseDate | Select-Object -First 1
-$cs = Get-CimInstance -ClassName Win32_ComputerSystem -Property HypervisorPresent | Select-Object -First 1
-
-# Secure Boot (Confirm-SecureBootUEFI when Admin; instant HKLM read-only fallback otherwise)
-$sb = $null
-if ($isAdmin) {
-  try { $sb = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch {}
-}
-if ($null -eq $sb) {
-  try {
-    $regSb = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State' -Name 'UEFISecureBootEnabled' -ErrorAction Stop
-    if ($null -ne $regSb.UEFISecureBootEnabled) {
-      $sb = ([int]$regSb.UEFISecureBootEnabled -eq 1)
-    }
-  } catch {}
+/** true when the hypervisor already runs; only otherwise is the slow Win32_Processor needed. */
+async function readVirtualization(): Promise<boolean | null> {
+  const [system] = await rows<{ HypervisorPresent: boolean | null }>(
+    CIMV2,
+    'SELECT HypervisorPresent FROM Win32_ComputerSystem'
+  );
+  if (system?.HypervisorPresent) return true;
+  const [cpu] = await rows<{ VirtualizationFirmwareEnabled: boolean | null }>(
+    CIMV2,
+    'SELECT VirtualizationFirmwareEnabled FROM Win32_Processor'
+  );
+  return cpu?.VirtualizationFirmwareEnabled ?? null;
 }
 
-# TPM 2.0 (fast Get-Tpm + Admin Win32_Tpm / registry read-only version lookup)
-$tpmPresent = $false
-$tpmReady = $false
-$tpmVersion = '—'
-try {
-  $t = Get-Tpm -ErrorAction Stop
-  if ($null -ne $t) {
-    $tpmPresent = [bool]$t.TpmPresent
-    $tpmReady = [bool]$t.TpmReady
-    if ($t.ManufacturerVersionFull20 -and $t.ManufacturerVersionFull20 -notmatch 'not supported') {
-      $tpmVersion = '2.0'
-    }
-  }
-} catch {}
+/** Strictly read-only. Rejects only when the engine itself does not work. */
+async function probeHardware(): Promise<RawBiosPayload> {
+  const [
+    [secureBoot, tpmRegistry],
+    [board],
+    [bios],
+    [tpm],
+    [guard],
+    virtualizationEnabled,
+    sticks,
+    videos,
+    pci,
+    isLaptop,
+    networks,
+    sounds,
+  ] = await Promise.all([
+    readKeys([
+      'HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State',
+      'HKLM\\SYSTEM\\CurrentControlSet\\Services\\TPM\\WMI',
+    ]),
+    rows<{ Manufacturer: string; Product: string }>(CIMV2, 'SELECT Manufacturer, Product FROM Win32_BaseBoard'),
+    rows<{ Manufacturer: string; SMBIOSBIOSVersion: string; ReleaseDate: string }>(
+      CIMV2,
+      'SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS'
+    ),
+    // Without administrator rights Windows refuses, and only after 5 seconds
+    isRunningAsAdmin().then((admin) =>
+      admin
+        ? rows<{ IsEnabled_InitialValue: boolean; IsActivated_InitialValue: boolean; SpecVersion: string | null }>(
+            TPM,
+            'SELECT IsEnabled_InitialValue, IsActivated_InitialValue, SpecVersion FROM Win32_Tpm'
+          )
+        : []
+    ),
+    rows<{ VirtualizationBasedSecurityStatus: number; SecurityServicesRunning: number[] | null }>(
+      DEVICE_GUARD,
+      'SELECT VirtualizationBasedSecurityStatus, SecurityServicesRunning FROM Win32_DeviceGuard'
+    ),
+    readVirtualization(),
+    rows<Omit<RawMemoryStick, 'Capacity'> & { Capacity: string | null }>(
+      CIMV2,
+      'SELECT Speed, ConfiguredClockSpeed, Capacity, BankLabel, DeviceLocator, SMBIOSMemoryType FROM Win32_PhysicalMemory'
+    ),
+    rows<{ Name: string | null; DriverVersion: string | null; DriverDate: string | null }>(
+      CIMV2,
+      'SELECT Name, DriverVersion, DriverDate FROM Win32_VideoController'
+    ),
+    pciGpus().catch(() => []),
+    isPortable(),
+    rows<{ Name: string | null; ServiceName: string | null }>(
+      CIMV2,
+      'SELECT Name, ServiceName FROM Win32_NetworkAdapter WHERE PhysicalAdapter=TRUE AND NetEnabled=TRUE'
+    ),
+    rows<{ Name: string | null }>(CIMV2, "SELECT Name FROM Win32_SoundDevice WHERE Status='OK'"),
+  ]);
 
-if ($isAdmin) {
-  try {
-    $wmiTpm = Get-CimInstance -Namespace 'root\\cimv2\\Security\\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop | Select-Object -First 1
-    if ($null -ne $wmiTpm) {
-      $tpmPresent = $true
-      if ($wmiTpm.IsEnabled_InitialValue -and $wmiTpm.IsActivated_InitialValue) { $tpmReady = $true }
-      if ($wmiTpm.SpecVersion) { $tpmVersion = ($wmiTpm.SpecVersion -split ',')[0].Trim() }
-    }
-  } catch {}
+  const uefiSecureBoot = secureBoot?.values.uefisecurebootenabled;
+  const tpmInRegistry = Boolean(tpmRegistry?.values.windowsaikhash || tpmRegistry?.values.endorsementkeycertthumbprint);
+  const tpmSpec = tpm?.SpecVersion?.split(',')[0].trim();
+  // The registry only counts where WMI left something unknown
+  const useRegistry = tpmInRegistry && !tpmSpec;
+  const tpmPresent = Boolean(tpm) || useRegistry;
+  const primaryGpu = pci.find((g) => KNOWN_GPU.test(g.name)) ?? pci[0];
+
+  return {
+    motherboardVendor: board?.Manufacturer,
+    motherboardModel: board?.Product,
+    biosVendor: bios?.Manufacturer,
+    biosVersion: bios?.SMBIOSBIOSVersion,
+    biosReleaseDate: bios?.ReleaseDate,
+    secureBootEnabled: typeof uefiSecureBoot === 'number' ? uefiSecureBoot === 1 : null,
+    tpmPresent,
+    tpmReady: Boolean(tpm?.IsEnabled_InitialValue && tpm.IsActivated_InitialValue) || useRegistry,
+    tpmVersion: tpmPresent ? tpmSpec || '2.0' : '—',
+    virtualizationEnabled,
+    vbsStatusCode: guard?.VirtualizationBasedSecurityStatus,
+    hvciEnabled: guard ? Boolean(guard.SecurityServicesRunning?.includes(2)) : null,
+    memorySticks: sticks.map((s) => ({ ...s, Capacity: Number(s.Capacity) || null })),
+    drivers: [
+      ...videos.map((v) => ({
+        category: 'GPU',
+        name: v.Name ?? '',
+        version: v.DriverVersion ?? '',
+        date: v.DriverDate ?? '',
+      })),
+      ...networks.slice(0, 3).map((n) => ({ category: 'Sieć', name: n.Name ?? '', version: n.ServiceName ?? '' })),
+      ...sounds.slice(0, 2).map((a) => ({ category: 'Audio', name: a.Name ?? '', version: 'System' })),
+    ],
+    gpuMsiSupported: primaryGpu?.msi ?? null,
+    isLaptop,
+  };
 }
-
-if (-not $tpmPresent -or $tpmVersion -eq '—') {
-  try {
-    $tpmReg = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\TPM\\WMI' -ErrorAction Stop
-    if ($tpmReg -and ($tpmReg.WindowsAIKHash -or $tpmReg.EndorsementKeyCertThumbprint)) {
-      $tpmPresent = $true
-      $tpmReady = $true
-      $tpmVersion = '2.0'
-    }
-  } catch {}
-}
-if ($tpmPresent -and $tpmVersion -eq '—') {
-  $tpmVersion = '2.0'
-}
-
-# VBS / HVCI (DeviceGuard — ~50ms)
-$vbsCode = $null
-$hvci = $null
-try {
-  $dg = Get-CimInstance -Namespace 'root\\Microsoft\\Windows\\DeviceGuard' -ClassName Win32_DeviceGuard -Property VirtualizationBasedSecurityStatus,SecurityServicesRunning -ErrorAction Stop | Select-Object -First 1
-  if ($null -ne $dg) {
-    $vbsCode = [int]$dg.VirtualizationBasedSecurityStatus
-    $runningSvcs = @($dg.SecurityServicesRunning)
-    $hvci = ($runningSvcs -contains 2)
-  }
-} catch {}
-
-# Virtualization (skip slow Win32_Processor LoadPercentage if HypervisorPresent is already true)
-$virt = $null
-if ($null -ne $cs -and $cs.HypervisorPresent -eq $true) {
-  $virt = $true
-} else {
-  $cpu = Get-CimInstance -ClassName Win32_Processor -Property VirtualizationFirmwareEnabled | Select-Object -First 1
-  if ($null -ne $cpu -and $null -ne $cpu.VirtualizationFirmwareEnabled) {
-    $virt = [bool]$cpu.VirtualizationFirmwareEnabled
-  }
-}
-
-# Physical Memory Sticks (~25ms)
-$memSticks = @(Get-CimInstance -ClassName Win32_PhysicalMemory -Property Speed,ConfiguredClockSpeed,Capacity,BankLabel,DeviceLocator,SMBIOSMemoryType | ForEach-Object {
-  [PSCustomObject]@{
-    Speed = if ($_.Speed) { [int]$_.Speed } else { $null }
-    ConfiguredClockSpeed = if ($_.ConfiguredClockSpeed) { [int]$_.ConfiguredClockSpeed } else { $null }
-    Capacity = if ($_.Capacity) { [int64]$_.Capacity } else { $null }
-    BankLabel = $_.BankLabel
-    DeviceLocator = $_.DeviceLocator
-    SMBIOSMemoryType = if ($_.SMBIOSMemoryType) { [int]$_.SMBIOSMemoryType } else { $null }
-  }
-})
-
-# Key Drivers (GPU + Physical Network + Audio — fast CIM queries only)
-$drivers = New-Object System.Collections.ArrayList
-
-$gpus = @(Get-CimInstance -ClassName Win32_VideoController -Property Name,DriverVersion,DriverDate,PNPDeviceID)
-$gpus | ForEach-Object {
-  if ($_.Name) {
-    $dDate = if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { '—' }
-    [void]$drivers.Add([PSCustomObject]@{
-      category = 'GPU'
-      name = $_.Name
-      version = if ($_.DriverVersion) { $_.DriverVersion } else { '—' }
-      date = $dDate
-    })
-  }
-}
-
-# GPU MSI Mode (read-only registry inspection of primary PCIe Display GPU)
-$gpuMsi = $null
-$pciGpus = @($gpus | Where-Object { $_.PNPDeviceID -like 'PCI\\*' })
-$primaryGpu = $pciGpus | Where-Object { $_.Name -match 'NVIDIA|GeForce|RTX|GTX|Radeon|AMD|Intel.*Arc' } | Select-Object -First 1
-if (-not $primaryGpu) { $primaryGpu = $pciGpus | Select-Object -First 1 }
-if ($primaryGpu -and $primaryGpu.PNPDeviceID) {
-  $enumBase = "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\$($primaryGpu.PNPDeviceID)\\Device Parameters"
-  $msiKey = "$enumBase\\Interrupt Management\\MessageSignaledInterruptProperties"
-  try {
-    if (Test-Path -LiteralPath $msiKey) {
-      $msiProp = Get-ItemProperty -LiteralPath $msiKey -Name 'MSISupported' -ErrorAction Stop
-      if ($null -ne $msiProp.MSISupported) {
-        $gpuMsi = ([int]$msiProp.MSISupported -eq 1)
-      } else {
-        $gpuMsi = $false
-      }
-    } elseif (Test-Path -LiteralPath $enumBase) {
-      $gpuMsi = $false
-    }
-  } catch {}
-}
-
-# Laptop / portable detection (Battery OR portable chassis types 8,9,10,11,14,30,31,32)
-$isLaptop = $false
-try {
-  $batt = Get-CimInstance -ClassName Win32_Battery -Property BatteryStatus -ErrorAction Stop | Select-Object -First 1
-  if ($null -ne $batt) { $isLaptop = $true }
-} catch {}
-if (-not $isLaptop) {
-  try {
-    $portableChassis = @(8, 9, 10, 11, 14, 30, 31, 32)
-    $enc = Get-CimInstance -ClassName Win32_SystemEnclosure -Property ChassisTypes -ErrorAction Stop | Select-Object -First 1
-    if ($enc -and $enc.ChassisTypes) {
-      foreach ($ct in @($enc.ChassisTypes)) {
-        if ($portableChassis -contains [int]$ct) {
-          $isLaptop = $true
-          break
-        }
-      }
-    }
-  } catch {}
-}
-
-@(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter 'PhysicalAdapter=TRUE AND NetEnabled=TRUE' -Property Name,ServiceName,Speed | Select-Object -First 3) | ForEach-Object {
-  if ($_.Name) {
-    [void]$drivers.Add([PSCustomObject]@{
-      category = 'Sieć'
-      name = $_.Name
-      version = if ($_.ServiceName) { $_.ServiceName } else { '—' }
-      date = '—'
-    })
-  }
-}
-
-@(Get-CimInstance -ClassName Win32_SoundDevice -Filter "Status='OK'" -Property Name | Select-Object -First 2) | ForEach-Object {
-  if ($_.Name) {
-    [void]$drivers.Add([PSCustomObject]@{
-      category = 'Audio'
-      name = $_.Name
-      version = 'System'
-      date = '—'
-    })
-  }
-}
-
-$biosDateStr = if ($bios -and $bios.ReleaseDate) { $bios.ReleaseDate.ToString('yyyy-MM-dd') } else { '—' }
-
-$payload = [PSCustomObject]@{
-  motherboardVendor = if ($bb) { $bb.Manufacturer } else { 'Nieznany' }
-  motherboardModel = if ($bb) { $bb.Product } else { 'Nieznany' }
-  biosVendor = if ($bios) { $bios.Manufacturer } else { 'Nieznany' }
-  biosVersion = if ($bios) { $bios.SMBIOSBIOSVersion } else { '—' }
-  biosReleaseDate = $biosDateStr
-  secureBootEnabled = $sb
-  tpmPresent = $tpmPresent
-  tpmReady = $tpmReady
-  tpmVersion = $tpmVersion
-  virtualizationEnabled = $virt
-  vbsStatusCode = $vbsCode
-  hvciEnabled = $hvci
-  memorySticks = $memSticks
-  drivers = @($drivers)
-  gpuMsiSupported = $gpuMsi
-  isLaptop = $isLaptop
-}
-
-$payload | ConvertTo-Json -Depth 5 -Compress
-`;
 
 export async function getBiosHardwareInfo(): Promise<BiosHardwareInfo> {
   if (biosCache && Date.now() - biosCachedAt < BIOS_CACHE_TTL_MS) {
@@ -455,27 +364,7 @@ export async function getBiosHardwareInfo(): Promise<BiosHardwareInfo> {
 
 async function fetchBiosHardwareInfoInternal(): Promise<BiosHardwareInfo> {
   try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        READ_ONLY_BIOS_PROBE_PS,
-      ],
-      {
-        timeout: 8000,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
-      }
-    );
-
-    const trimmed = stdout.trim();
-    const jsonStart = trimmed.indexOf('{');
-    const jsonStr = jsonStart >= 0 ? trimmed.slice(jsonStart) : '{}';
-    const raw = JSON.parse(jsonStr) as RawBiosPayload;
+    const raw = await probeHardware();
 
     const sticks: RawMemoryStick[] = Array.isArray(raw.memorySticks)
       ? raw.memorySticks
