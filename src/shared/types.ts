@@ -292,6 +292,50 @@ export type GameLauncher =
 export type ProcessPriorityLevel = 'normal' | 'above_normal' | 'high';
 export type CpuAffinityProfile = 'default' | 'no-cpu0' | 'performance-cores';
 
+export type RulePriority = 'idle' | 'below_normal' | ProcessPriorityLevel;
+export type RuleIoPriority = 'very_low' | 'low' | 'normal';
+export type RuleGpuPriority = 'below_normal' | ProcessPriorityLevel;
+
+/** Applied each time the program starts. null means "leave as it is". */
+export interface ProgramRule {
+  exe: string;
+  enabled: boolean;
+  priority: RulePriority | null;
+  io: RuleIoPriority | null;
+  gpu: RuleGpuPriority | null;
+  /** Logical processors the program should prefer. */
+  cpus: number[] | null;
+}
+
+export interface ProgramRuleStatus extends ProgramRule {
+  running: number;
+  /** What Windows or an anti-cheat refused, for the instances running now. */
+  error: string | null;
+}
+
+export interface LogicalCpu {
+  logical: number;
+  core: number;
+  cache: number;
+  efficiency: number;
+}
+
+/** Time counters of one logical processor since boot, in ms. */
+export interface CpuTimes {
+  idle: number;
+  total: number;
+}
+
+/** Totals since boot; two readings give a speed. */
+export interface LiveCounters {
+  /** When they were read, in ms. */
+  at: number;
+  cpus: CpuTimes[];
+  net: { id: number; received: number; sent: number }[];
+  /** Times in 100 ns units. */
+  disks: { id: number; read: number; written: number; idleTime: number; queryTime: number }[];
+}
+
 export interface GamePresetDefinition {
   id: string;
   name: string;
@@ -340,6 +384,8 @@ export interface AutoBoostConfig {
   enableKernelTimer: boolean;
   trimBackgroundRam: boolean;
   suspendBackgroundProcesses: boolean;
+  /** Closes Steam's browser-based interface for the length of the game. */
+  pauseSteamUi: boolean;
   suspendList: string[];
   excludeGames: string[];
   borderlessGames: string[];
@@ -351,6 +397,7 @@ export interface AutoBoostStatus {
   activeGameName: string | null;
   activeGamePid: number | null;
   suspendedPids: number[];
+  steamUiPaused: boolean;
   timerResolutionMs: number | null;
   lastEvent: string | null;
   config: AutoBoostConfig;
@@ -711,6 +758,8 @@ export interface ProcessInfo {
   title: string;
   cpuPercent: number;
   memoryBytes: number;
+  /** Everything the process read and wrote, cached files included. */
+  ioBytesPerSec: number;
   priority: string;
   suspended?: boolean;
   isSystem: boolean;
@@ -1011,6 +1060,7 @@ export interface FpsmaxApi {
 
   // Telemetry, GPU & Health Audit
   getTelemetry: () => Promise<SystemTelemetry>;
+  getLiveCounters: () => Promise<LiveCounters>;
   getGpuStats: () => Promise<GpuLiveStats[]>;
   runHealthAudit: () => Promise<HealthAuditResult>;
   openDisplaySettings: () => Promise<ActionResult>;
@@ -1037,6 +1087,12 @@ export interface FpsmaxApi {
   updateAutoBoostConfig: (patch: Partial<AutoBoostConfig>) => Promise<AutoBoostStatus>;
   testAutoBoost: (gameExe?: string) => Promise<ActionResult>;
   emergencyRevertAutoBoost: () => Promise<ActionResult>;
+  setSteamUiPaused: (paused: boolean) => Promise<ActionResult>;
+  getProgramRules: () => Promise<ProgramRuleStatus[]>;
+  saveProgramRule: (rule: ProgramRule) => Promise<ActionResult>;
+  deleteProgramRule: (exe: string) => Promise<ActionResult>;
+  getCpuTopology: () => Promise<LogicalCpu[]>;
+  getCpuTimes: () => Promise<CpuTimes[]>;
   setKernelTimerResolution: (enabled: boolean) => Promise<ActionResult>;
 
   // Disk, Shaders, Analyzer, Duplicates, SMART & Uninstaller

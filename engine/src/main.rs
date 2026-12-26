@@ -4,6 +4,7 @@
 //! plus unsolicited `{"event":...}` lines. When stdin closes the app is gone, so everything is undone.
 #![windows_subsystem = "windows"] // no console window when started by the app
 
+mod counters;
 mod cpu;
 mod display;
 mod fps;
@@ -14,6 +15,7 @@ mod process;
 mod reg;
 mod shell;
 mod stats;
+mod steam;
 mod system;
 mod wmi;
 
@@ -43,6 +45,8 @@ enum Cmd {
     EmptyRecycleBin,
     /// Processes with load, memory, priority and path.
     ProcessDetails,
+    /// Network and disk totals since boot.
+    Counters,
     Kill { targets: Vec<Proc> },
     /// Trims background programs and, as administrator, the standby list.
     BoostRam { skip: u32, protected: Vec<String> },
@@ -56,9 +60,17 @@ enum Cmd {
     Gpu,
     /// Priority and preferred cores for one process.
     Tune { pid: u32, priority: Option<String>, cores: Option<String> },
+    /// Logical processors with their core, cache and efficiency class.
+    Cpus,
+    /// `cpus` holds logical processor numbers.
+    ApplyRule { target: Proc, rule: process::Rule, cpus: Option<Vec<u32>> },
     Trim { skip: u32, protected: Vec<String> },
     Suspend { targets: Vec<Proc> },
     Resume { targets: Vec<Proc> },
+    /// Closes Steam's interface; `Resume` on the same process brings it back.
+    PauseSteam { target: Proc },
+    /// Hides the window Steam opens when its interface comes back.
+    HideSteam,
     Timer { on: bool },
     FpsStart { pid: u32 },
     FpsStop,
@@ -131,6 +143,7 @@ impl Engine {
             Cmd::RecycleBin => json!(shell::bin()?),
             Cmd::EmptyRecycleBin => json!(shell::empty_bin()?),
             Cmd::ProcessDetails => json!(process::details(&mut self.sample.lock().unwrap())?),
+            Cmd::Counters => json!({ "net": counters::net(), "disks": counters::disks() }),
             Cmd::Kill { targets } => {
                 let (killed, failed) = process::kill(&targets);
                 json!({ "killed": killed, "failed": failed })
@@ -162,6 +175,20 @@ impl Engine {
                     "error": priority.and_then(Result::err).or(cores.and_then(Result::err)),
                 })
             }
+            Cmd::Cpus => json!(cpu::topology()),
+            Cmd::ApplyRule { target, mut rule, cpus } => {
+                rule.cpu_sets = cpus.as_ref().map(|c| cpu::ids(&cpu::topology(), c));
+                // An empty list would mean "all of them", the opposite of what the rule says
+                let unknown = cpus.is_some_and(|c| !c.is_empty()) && rule.cpu_sets.as_ref().is_some_and(Vec::is_empty);
+                if unknown {
+                    rule.cpu_sets = None;
+                }
+                let mut failed = process::apply_rule(&target, &rule);
+                if let Some(f) = failed.as_mut().filter(|_| unknown) {
+                    f.push(("cpus", "Ten procesor nie ma wątków zapisanych w regule.".into()));
+                }
+                json!(failed)
+            }
             Cmd::Trim { skip, protected } => json!(process::trim(skip, &protected, 40 << 20).0),
             Cmd::Suspend { targets } => {
                 let done = process::suspend(&targets);
@@ -169,6 +196,15 @@ impl Engine {
                 json!(done)
             }
             Cmd::Resume { targets } => self.resume(&targets),
+            Cmd::PauseSteam { target } => {
+                let mut suspended = self.suspended.lock().unwrap();
+                steam::pause(&target)?;
+                if !suspended.contains(&target) {
+                    suspended.push(target);
+                }
+                Value::Null
+            }
+            Cmd::HideSteam => json!(steam::hide_first_window()),
             Cmd::Timer { on } => json!(timer(on)?),
             Cmd::FpsStart { pid } => {
                 self.stop_fps();

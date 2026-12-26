@@ -12,6 +12,7 @@ import type {
   OverlayConfig,
   ProcessPriorityLevel,
   ProfileId,
+  ProgramRule,
   ShortcutGroup,
   UpdateState,
 } from '../src/shared/types';
@@ -97,6 +98,7 @@ const api: PreloadFpsmaxApi = {
 
   // Telemetry, GPU & Health Audit
   getTelemetry: () => ipcRenderer.invoke('telemetry:get'),
+  getLiveCounters: () => ipcRenderer.invoke('telemetry:getCounters'),
   getGpuStats: () => ipcRenderer.invoke('telemetry:getGpuStats'),
   runHealthAudit: () => ipcRenderer.invoke('telemetry:runHealthAudit'),
   openDisplaySettings: () => ipcRenderer.invoke('telemetry:openDisplaySettings'),
@@ -131,6 +133,12 @@ const api: PreloadFpsmaxApi = {
   testAutoBoost: (gameExe?: string) =>
     ipcRenderer.invoke('autoboost:test', gameExe),
   emergencyRevertAutoBoost: () => ipcRenderer.invoke('autoboost:emergencyRevert'),
+  setSteamUiPaused: (paused: boolean) => ipcRenderer.invoke('steam:setUiPaused', paused),
+  getProgramRules: () => ipcRenderer.invoke('rules:getAll'),
+  saveProgramRule: (rule: ProgramRule) => ipcRenderer.invoke('rules:save', rule),
+  deleteProgramRule: (exe: string) => ipcRenderer.invoke('rules:delete', exe),
+  getCpuTopology: () => ipcRenderer.invoke('rules:cpuTopology'),
+  getCpuTimes: () => ipcRenderer.invoke('rules:cpuTimes'),
   setKernelTimerResolution: (enabled: boolean) =>
     ipcRenderer.invoke('autoboost:setKernelTimer', enabled),
 

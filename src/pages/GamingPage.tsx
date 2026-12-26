@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   Check,
   ChevronDown,
@@ -8,9 +7,7 @@ import {
   Copy,
   Crosshair,
   Gamepad2,
-  Gauge,
   Info,
-  Layers,
   MousePointer2,
   Play,
   Plus,
@@ -43,12 +40,13 @@ import {
   Badge,
   Button,
   Card,
-  ProgressBar,
   SubTabs,
   Switch,
   type ModulePageProps,
 } from '../components/ui';
 import { CrosshairGraphic } from '../components/CrosshairGraphic';
+import { ProgramRulesPanel } from '../components/ProgramRulesPanel';
+import { SteamPanel } from '../components/SteamPanel';
 import { DEFAULT_OVERLAY_CONFIG } from '../lib/overlay-defaults';
 
 export interface GamingPageProps extends ModulePageProps {
@@ -57,9 +55,9 @@ export interface GamingPageProps extends ModulePageProps {
   initialSearchHint?: string;
 }
 
-type GamingTab = 'tweaks' | 'games' | 'autoboost' | 'overlay' | 'benchmark' | 'mouse';
+type GamingTab = 'tweaks' | 'games' | 'autoboost' | 'steam' | 'rules' | 'overlay' | 'mouse';
 
-const VALID_TABS: GamingTab[] = ['tweaks', 'games', 'autoboost', 'overlay', 'benchmark', 'mouse'];
+const VALID_TABS: GamingTab[] = ['tweaks', 'games', 'autoboost', 'steam', 'rules', 'overlay', 'mouse'];
 
 const CATEGORY_FILTERS: { id: 'all' | TweakCategory; label: string }[] = [
   { id: 'all', label: 'Wszystkie' },
@@ -136,411 +134,6 @@ const SENS_GAMES: SensGameDef[] = [
   { id: 'cod', name: 'Call of Duty / Warzone', yaw: 0.0066, decimals: 2 },
 ];
 
-interface BenchmarkRun {
-  timestamp: string;
-  cpuScore: number;
-  ramScore: number;
-  gpuScore: number;
-  gpuFps: number;
-  totalScore: number;
-  renderer: 'WebGL 3D' | 'Canvas 3D';
-}
-
-const BENCH_STORAGE_KEY = 'fpsmax_benchmark_runs_v1';
-
-function loadBenchmarkRuns(): BenchmarkRun[] {
-  try {
-    const raw = window.localStorage.getItem(BENCH_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 10) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveBenchmarkRun(run: BenchmarkRun): BenchmarkRun[] {
-  const existing = loadBenchmarkRuns();
-  const next = [run, ...existing].slice(0, 10);
-  try {
-    window.localStorage.setItem(BENCH_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
-  }
-  return next;
-}
-
-function drawStageVisual(
-  ctx: CanvasRenderingContext2D | null,
-  width: number,
-  height: number,
-  mode: 'cpu' | 'ram' | 'gpu',
-  t: number,
-  liveFps?: number
-) {
-  if (!ctx) return;
-  ctx.fillStyle = '#080a0f';
-  ctx.fillRect(0, 0, width, height);
-
-  // Subtle grid
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < width; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-  }
-  for (let y = 0; y < height; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-  }
-
-  if (mode === 'cpu') {
-    const bars = 28;
-    const barW = (width - 64) / bars;
-    for (let i = 0; i < bars; i += 1) {
-      const wave = 0.25 + 0.75 * Math.abs(Math.sin(t * 5.2 + i * 0.42));
-      const h = wave * (height * 0.56);
-      ctx.fillStyle = i % 3 === 0 ? '#34d399' : '#10b981';
-      ctx.globalAlpha = 0.35 + wave * 0.65;
-      ctx.fillRect(32 + i * barW + 2, height * 0.72 - h, Math.max(4, barW - 4), h);
-    }
-    ctx.globalAlpha = 1;
-  } else if (mode === 'ram') {
-    const cols = 20;
-    const rows = 5;
-    const cellW = (width - 64) / cols;
-    const cellH = (height - 76) / rows;
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        const idx = r * cols + c;
-        const pulse = Math.sin(t * 8 - idx * 0.35);
-        ctx.fillStyle = pulse > 0.2 ? '#38bdf8' : '#1e293b';
-        ctx.globalAlpha = pulse > 0.2 ? 0.85 : 0.45;
-        ctx.fillRect(32 + c * cellW + 2, 18 + r * cellH + 2, cellW - 4, cellH - 4);
-      }
-    }
-    ctx.globalAlpha = 1;
-  } else {
-    // Live 3D perspective rotating cube + orbiting particles
-    const cx = width / 2;
-    const cy = height * 0.45;
-    const scale = Math.min(width, height) * 0.36;
-
-    // Orbiting particles
-    for (let i = 0; i < 64; i += 1) {
-      const a = t * 1.4 + i * 0.39;
-      const rad = 36 + ((i * 19) % 130);
-      const px = cx + Math.cos(a) * rad * 1.45;
-      const py = cy + Math.sin(a * 1.3) * rad * 0.55;
-      ctx.fillStyle = i % 2 === 0 ? '#34d399' : '#38bdf8';
-      ctx.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(t * 2 + i));
-      ctx.fillRect(px, py, 2.5, 2.5);
-    }
-    ctx.globalAlpha = 1;
-
-    const verts: [number, number, number][] = [
-      [-1, -1, -1],
-      [1, -1, -1],
-      [1, 1, -1],
-      [-1, 1, -1],
-      [-1, -1, 1],
-      [1, -1, 1],
-      [1, 1, 1],
-      [-1, 1, 1],
-    ];
-    const edges: [number, number][] = [
-      [0, 1], [1, 2], [2, 3], [3, 0],
-      [4, 5], [5, 6], [6, 7], [7, 4],
-      [0, 4], [1, 5], [2, 6], [3, 7],
-    ];
-    const ax = t * 1.3;
-    const ay = t * 1.9;
-    const cosX = Math.cos(ax);
-    const sinX = Math.sin(ax);
-    const cosY = Math.cos(ay);
-    const sinY = Math.sin(ay);
-
-    const projected = verts.map(([x, y, z]) => {
-      const y1 = y * cosX - z * sinX;
-      const z1 = y * sinX + z * cosX;
-      const x2 = x * cosY + z1 * sinY;
-      const z2 = -x * sinY + z1 * cosY;
-      const persp = 2.8 / (4.2 + z2);
-      return [cx + x2 * scale * persp, cy + y1 * scale * persp] as const;
-    });
-
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (const [a, b] of edges) {
-      ctx.moveTo(projected[a][0], projected[a][1]);
-      ctx.lineTo(projected[b][0], projected[b][1]);
-    }
-    ctx.stroke();
-
-    if (typeof liveFps === 'number' && liveFps > 0) {
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.font = '600 12px "JetBrains Mono", monospace';
-      ctx.fillText(`${liveFps} FPS`, 14, 22);
-    }
-  }
-}
-
-async function measureCpuScore(
-  ctx: CanvasRenderingContext2D | null,
-  width: number,
-  height: number,
-  onProgress: (pct: number) => void
-): Promise<number> {
-  const chunks = 8;
-  let ops = 0;
-  let totalMs = 0;
-  for (let chunk = 0; chunk < chunks; chunk += 1) {
-    drawStageVisual(ctx, width, height, 'cpu', chunk * 0.35);
-    const t0 = performance.now();
-    let acc = 0;
-    for (let n = 3; n < 34000; n += 2) {
-      let prime = true;
-      const limit = Math.sqrt(n);
-      for (let d = 3; d <= limit; d += 2) {
-        if (n % d === 0) {
-          prime = false;
-          break;
-        }
-      }
-      if (prime) acc += Math.sin(n) * 0.5 + 1;
-      ops += 1;
-    }
-    if (acc === -999999) ops += 0;
-    totalMs += performance.now() - t0;
-    onProgress(5 + Math.round(((chunk + 1) / chunks) * 30));
-    await new Promise((r) => setTimeout(r, 32));
-  }
-  const opsPerMs = ops / Math.max(1, totalMs);
-  return Math.max(100, Math.round(opsPerMs * 18));
-}
-
-async function measureRamScore(
-  ctx: CanvasRenderingContext2D | null,
-  width: number,
-  height: number,
-  onProgress: (pct: number) => void
-): Promise<number> {
-  const len = 3 * 1024 * 1024; // 24 MB per Float64Array
-  const src = new Float64Array(len);
-  const dst = new Float64Array(len);
-  for (let i = 0; i < len; i += 64) {
-    src[i] = i * 1.0001;
-  }
-
-  let totalMs = 0;
-  const passes = 8;
-  for (let p = 0; p < passes; p += 1) {
-    drawStageVisual(ctx, width, height, 'ram', p * 0.45);
-    const t0 = performance.now();
-    for (let i = 0; i < len; i += 1) {
-      dst[i] = src[i] * 1.000001 + 0.5;
-    }
-    totalMs += performance.now() - t0;
-    onProgress(35 + Math.round(((p + 1) / passes) * 30));
-    await new Promise((r) => setTimeout(r, 28));
-  }
-  const totalMb = (len * 8 * 2 * passes) / (1024 * 1024);
-  const mbPerSec = totalMb / Math.max(0.01, totalMs / 1000);
-  return Math.max(100, Math.round(mbPerSec * 1.4));
-}
-
-function createOffscreenWebGlStress(): {
-  runFrame: (elapsedSec: number) => number;
-  cleanup: () => void;
-} | null {
-  try {
-    const offscreen = document.createElement('canvas');
-    offscreen.width = 320;
-    offscreen.height = 180;
-    const gl =
-      offscreen.getContext('webgl2', {
-        antialias: false,
-        powerPreference: 'high-performance',
-      }) ||
-      offscreen.getContext('webgl', {
-        antialias: false,
-        powerPreference: 'high-performance',
-      });
-    if (!gl) return null;
-
-    const vsSrc = `
-      attribute vec2 aPos;
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        vUv = aPos * 0.5 + 0.5;
-        float c = cos(uTime);
-        float s = sin(uTime);
-        vec2 p = vec2(aPos.x * c - aPos.y * s, aPos.x * s + aPos.y * c) * 0.85;
-        gl_Position = vec4(p, 0.0, 1.0);
-      }
-    `;
-    const fsSrc = `
-      precision mediump float;
-      uniform float uTime;
-      varying vec2 vUv;
-      void main() {
-        float acc = 0.0;
-        for (int i = 0; i < 20; i++) {
-          float fi = float(i) * 0.27;
-          acc += sin(vUv.x * 14.0 + uTime * 2.1 + fi) * cos(vUv.y * 14.0 - uTime * 1.7 + fi);
-        }
-        float g = clamp(acc * 0.08 + 0.45, 0.0, 1.0);
-        gl_FragColor = vec4(0.04, g * 0.85, g * 0.58, 1.0);
-      }
-    `;
-
-    const compile = (type: number, src: string): WebGLShader | null => {
-      const sh = gl.createShader(type);
-      if (!sh) return null;
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        gl.deleteShader(sh);
-        return null;
-      }
-      return sh;
-    };
-
-    const vs = compile(gl.VERTEX_SHADER, vsSrc);
-    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-    const prog = gl.createProgram();
-    if (!vs || !fs || !prog) return null;
-
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      gl.deleteProgram(prog);
-      return null;
-    }
-
-    gl.useProgram(prog);
-    const verts = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
-    const buf = gl.createBuffer();
-    if (!buf) return null;
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
-
-    const loc = gl.getAttribLocation(prog, 'aPos');
-    if (loc < 0) return null;
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const uTime = gl.getUniformLocation(prog, 'uTime');
-
-    return {
-      runFrame: (elapsedSec: number) => {
-        gl.viewport(0, 0, offscreen.width, offscreen.height);
-        gl.clearColor(0.035, 0.04, 0.055, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        const draws = 14;
-        for (let k = 0; k < draws; k += 1) {
-          if (uTime) gl.uniform1f(uTime, elapsedSec * 1.7 + k * 0.14);
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
-        }
-        return draws;
-      },
-      cleanup: () => {
-        try {
-          gl.deleteBuffer(buf);
-          gl.deleteProgram(prog);
-          gl.deleteShader(vs);
-          gl.deleteShader(fs);
-          const ext = gl.getExtension('WEBGL_lose_context');
-          ext?.loseContext();
-        } catch {
-          // ignore cleanup errors
-        }
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function measureGpuBenchmark(
-  ctx: CanvasRenderingContext2D | null,
-  width: number,
-  height: number,
-  onProgress: (pct: number) => void
-): Promise<{ score: number; avgFps: number; renderer: 'WebGL 3D' | 'Canvas 3D' }> {
-  const durationMs = 1500;
-  const webglStress = createOffscreenWebGlStress();
-  const renderer: 'WebGL 3D' | 'Canvas 3D' = webglStress ? 'WebGL 3D' : 'Canvas 3D';
-
-  const start = performance.now();
-  let frames = 0;
-  let drawOps = 0;
-  let finished = false;
-  let rafId = 0;
-
-  return new Promise((resolve) => {
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      webglStress?.cleanup();
-      const secs = Math.max(0.2, (performance.now() - start) / 1000);
-      const avgFps = Math.max(15, Math.round(frames / secs));
-      const score = Math.max(
-        200,
-        Math.round(avgFps * 50 + (drawOps / secs) * (webglStress ? 1.8 : 1.1))
-      );
-      onProgress(100);
-      resolve({ score, avgFps, renderer });
-    };
-
-    // Safety guard so benchmark never hangs even if rAF is throttled
-    const safetyTimer = window.setTimeout(finish, durationMs + 900);
-
-    const render = () => {
-      if (finished) return;
-      const now = performance.now();
-      const elapsedMs = now - start;
-      const elapsedSec = elapsedMs / 1000;
-
-      try {
-        if (webglStress) {
-          drawOps += webglStress.runFrame(elapsedSec);
-        } else {
-          drawOps += 8;
-        }
-      } catch {
-        // continue gracefully with Canvas 2D
-      }
-
-      frames += 1;
-      const liveFps = elapsedSec > 0.12 ? Math.round(frames / elapsedSec) : 60;
-      drawStageVisual(ctx, width, height, 'gpu', elapsedSec * 1.4, liveFps);
-
-      const stageRatio = Math.min(1, elapsedMs / durationMs);
-      onProgress(65 + Math.round(stageRatio * 35));
-
-      if (elapsedMs < durationMs) {
-        rafId = requestAnimationFrame(render);
-      } else {
-        window.clearTimeout(safetyTimer);
-        finish();
-      }
-    };
-
-    rafId = requestAnimationFrame(render);
-  });
-}
-
 export function GamingPage({
   isAdmin,
   onNotify,
@@ -598,12 +191,6 @@ export function GamingPage({
   const [autoBoostBusy, setAutoBoostBusy] = useState(false);
   const [timerBusy, setTimerBusy] = useState(false);
   const [newSuspendExe, setNewSuspendExe] = useState('');
-
-  const [benchRuns, setBenchRuns] = useState<BenchmarkRun[]>(() => loadBenchmarkRuns());
-  const [benchRunning, setBenchRunning] = useState(false);
-  const [benchStage, setBenchStage] = useState<string>('');
-  const [benchProgress, setBenchProgress] = useState(0);
-  const benchCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [sourceGameId, setSourceGameId] = useState<string>('cs2');
   const [sourceSens, setSourceSens] = useState<string>('1.1');
@@ -1083,52 +670,6 @@ export function GamingPage({
     }
   };
 
-  const handleRunBenchmark = async () => {
-    if (benchRunning) return;
-    setBenchRunning(true);
-    setBenchProgress(4);
-    try {
-      const canvas = benchCanvasRef.current;
-      const width = canvas?.width || 480;
-      const height = canvas?.height || 168;
-      const ctx = canvas ? canvas.getContext('2d') : null;
-
-      setBenchStage('1/3 Test procesora (CPU)…');
-      const cpuScore = await measureCpuScore(ctx, width, height, setBenchProgress);
-
-      setBenchStage('2/3 Test pamięci RAM…');
-      const ramScore = await measureRamScore(ctx, width, height, setBenchProgress);
-
-      setBenchStage('3/3 Test grafiki 3D (GPU)…');
-      const gpu = await measureGpuBenchmark(ctx, width, height, setBenchProgress);
-
-      const totalScore = Math.round(cpuScore * 0.35 + ramScore * 0.25 + gpu.score * 0.4);
-      const run: BenchmarkRun = {
-        timestamp: new Date().toISOString(),
-        cpuScore,
-        ramScore,
-        gpuScore: gpu.score,
-        gpuFps: gpu.avgFps,
-        totalScore,
-        renderer: gpu.renderer,
-      };
-      const updated = saveBenchmarkRun(run);
-      setBenchRuns(updated);
-      setBenchStage('');
-      onNotify(
-        `Benchmark zakończony — wynik: ${totalScore.toLocaleString('pl-PL')} pkt (${gpu.avgFps} FPS).`,
-        'success'
-      );
-    } catch (err) {
-      onNotify(
-        `Benchmark przerwany: ${err instanceof Error ? err.message : 'Błąd'}`,
-        'error'
-      );
-    } finally {
-      setBenchRunning(false);
-    }
-  };
-
   const filteredTweaks = useMemo(() => {
     const q = tweakSearch.trim().toLowerCase();
     return tweaks.filter((t) => {
@@ -1199,13 +740,6 @@ export function GamingPage({
     }
   };
 
-  const latestBench = benchRuns[0] ?? null;
-  const previousBench = benchRuns[1] ?? null;
-  const benchDeltaPct =
-    latestBench && previousBench && previousBench.totalScore > 0
-      ? ((latestBench.totalScore - previousBench.totalScore) / previousBench.totalScore) * 100
-      : null;
-
   const effectiveOverlay = overlayConfig ?? DEFAULT_OVERLAY_CONFIG;
 
   return (
@@ -1242,8 +776,9 @@ export function GamingPage({
           { id: 'tweaks', label: 'Optymalizacje', count: enabledTweaksCount },
           { id: 'games', label: 'Biblioteka gier', count: games.length || undefined },
           { id: 'autoboost', label: 'Auto-Boost' },
+          { id: 'steam', label: 'Steam' },
+          { id: 'rules', label: 'Reguły' },
           { id: 'overlay', label: 'Nakładka' },
-          { id: 'benchmark', label: 'Benchmark' },
           { id: 'mouse', label: 'Czułość myszy' },
         ]}
       />
@@ -1658,6 +1193,9 @@ export function GamingPage({
           )}
         </div>
       )}
+
+      {activeTab === 'steam' && <SteamPanel onNotify={onNotify} />}
+      {activeTab === 'rules' && <ProgramRulesPanel onNotify={onNotify} />}
 
       {/* ==================== TAB 3: AUTO-BOOST I NAKŁADKA ==================== */}
       {(activeTab === 'autoboost' || activeTab === 'overlay') && (
@@ -2097,246 +1635,123 @@ export function GamingPage({
         </div>
       )}
 
-      {/* ==================== TAB 4: BENCHMARK I CZUŁOŚĆ ==================== */}
-      {(activeTab === 'benchmark' || activeTab === 'mouse') && (
-        <div>
-          {/* Quick PC Benchmark */}
-          {activeTab === 'benchmark' && (
-          <Card className="flex flex-col gap-5 p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Gauge className="h-4 w-4 text-[var(--text-secondary)]" />
-                  <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                    Szybki Benchmark PC
-                  </h2>
-                </div>
-                <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  Szybki test CPU, RAM i WebGL. Wpływ zmian na grę sprawdzisz w zakładce Płynność.
-                </p>
-              </div>
-              <Button
-                variant="primary"
-                size="md"
-                loading={benchRunning}
-                onClick={handleRunBenchmark}
+      {/* ==================== TAB 4: CZUŁOŚĆ MYSZY ==================== */}
+      {activeTab === 'mouse' && (
+        <Card className="flex flex-col gap-5 p-6">
+          <div>
+            <div className="flex items-center gap-2">
+              <MousePointer2 className="h-4 w-4 text-[var(--text-secondary)]" />
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                Kalkulator czułości myszy
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              Dokładne przeliczanie cm/360° i eDPI między najpopularniejszymi grami FPS.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-sm text-[var(--text-muted)]">Gra źródłowa</span>
+              <select
+                value={sourceGameId}
+                onChange={(e) => setSourceGameId(e.target.value)}
+                className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               >
-                <Activity className="h-4 w-4" />
-                {benchRunning ? 'Testowanie…' : 'Start testu'}
-              </Button>
-            </div>
+                {SENS_GAMES.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-            <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#080a0f]">
-              <canvas
-                ref={benchCanvasRef}
-                width={520}
-                height={168}
-                className="block h-[168px] w-full object-cover"
+            <label className="flex flex-col gap-1.5">
+              <span className="text-sm text-[var(--text-muted)]">Czułość</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                value={sourceSens}
+                onChange={(e) => setSourceSens(e.target.value)}
+                className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 font-mono-nums text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
-              {!benchRunning && !latestBench && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 px-4 text-center">
-                  <Layers className="h-5 w-5 text-[var(--text-muted)]" />
-                  <span className="mt-2 text-sm text-[var(--text-secondary)]">
-                    Uruchom krótki test (CPU, RAM, GPU 3D), aby zapisać wynik bazowy
-                  </span>
-                </div>
-              )}
-              {benchRunning && (
-                <div className="absolute inset-x-4 bottom-3 rounded-xl border border-white/10 bg-black/75 px-4 py-2.5 backdrop-blur-sm">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--text-primary)]">{benchStage}</span>
-                    <span className="font-mono-nums text-[var(--accent-soft)]">
-                      {benchProgress}%
-                    </span>
-                  </div>
-                  <ProgressBar value={benchProgress} />
-                </div>
-              )}
-            </div>
+            </label>
 
-            {latestBench && (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(var(--accent-rgb),0.26)] bg-[rgba(var(--accent-rgb),0.08)] px-5 py-4">
-                  <div>
-                    <div className="text-sm text-[var(--text-secondary)]">
-                      Wynik ogólny
-                    </div>
-                    <div className="mt-1 flex items-baseline gap-2.5">
-                      <span className="font-mono-nums text-3xl font-semibold text-[var(--text-primary)]">
-                        {latestBench.totalScore.toLocaleString('pl-PL')}
-                      </span>
-                      {benchDeltaPct != null && (
-                        <Badge tone={benchDeltaPct >= 0 ? 'accent' : 'danger'}>
-                          {benchDeltaPct >= 0 ? '+' : ''}
-                          {benchDeltaPct.toFixed(1)}%
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-mono-nums text-2xl font-semibold text-[var(--accent-soft)]">
-                      {latestBench.gpuFps} FPS
-                    </div>
-                    <div className="text-xs text-[var(--text-muted)]">
-                      {latestBench.renderer || 'WebGL 3D'}
-                    </div>
-                  </div>
-                </div>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-sm text-[var(--text-muted)]">DPI myszy</span>
+              <input
+                type="number"
+                step="50"
+                min="100"
+                max="32000"
+                value={mouseDpi}
+                onChange={(e) => setMouseDpi(e.target.value)}
+                className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 font-mono-nums text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+          </div>
 
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
-                    <div className="text-xs text-[var(--text-muted)]">CPU</div>
-                    <div className="mt-1 font-mono-nums text-lg font-semibold text-[var(--text-primary)]">
-                      {latestBench.cpuScore}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
-                    <div className="text-xs text-[var(--text-muted)]">RAM</div>
-                    <div className="mt-1 font-mono-nums text-lg font-semibold text-[var(--text-primary)]">
-                      {latestBench.ramScore}
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
-                    <div className="text-xs text-[var(--text-muted)]">GPU 3D</div>
-                    <div className="mt-1 font-mono-nums text-lg font-semibold text-[var(--text-primary)]">
-                      {latestBench.gpuScore}
-                    </div>
-                  </div>
-                </div>
-
-                {previousBench && (
-                  <div className="flex items-center justify-between text-sm text-[var(--text-muted)]">
-                    <span>Poprzedni pomiar</span>
-                    <span className="font-mono-nums text-[var(--text-secondary)]">
-                      {previousBench.totalScore.toLocaleString('pl-PL')} pkt ·{' '}
-                      {previousBench.gpuFps} FPS
-                    </span>
-                  </div>
-                )}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-xl border border-[rgba(var(--accent-rgb),0.26)] bg-[rgba(var(--accent-rgb),0.08)] p-3.5">
+              <div className="text-xs text-[var(--text-muted)]">Obrót 360°</div>
+              <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--accent-soft)]">
+                {sensCalc.cm360.toFixed(1)} cm
               </div>
-            )}
-          </Card>
-          )}
-
-          {/* Mouse Sensitivity Calculator */}
-          {activeTab === 'mouse' && (
-          <Card className="flex flex-col gap-5 p-6">
-            <div>
-              <div className="flex items-center gap-2">
-                <MousePointer2 className="h-4 w-4 text-[var(--text-secondary)]" />
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  Kalkulator czułości myszy
-                </h2>
-              </div>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                Dokładne przeliczanie cm/360° i eDPI między najpopularniejszymi grami FPS.
-              </p>
             </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+              <div className="text-xs text-[var(--text-muted)]">Cale / 360°</div>
+              <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--text-primary)]">
+                {sensCalc.inches360.toFixed(2)}″
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+              <div className="text-xs text-[var(--text-muted)]">eDPI</div>
+              <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--text-primary)]">
+                {sensCalc.edpi}
+              </div>
+            </div>
+          </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="flex flex-col gap-1.5">
-                <span className="text-sm text-[var(--text-muted)]">Gra źródłowa</span>
-                <select
-                  value={sourceGameId}
-                  onChange={(e) => setSourceGameId(e.target.value)}
-                  className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            {sensCalc.conversions.map((item) => {
+              const isSource = item.id === sourceGameId;
+              const isCopied = copiedGameId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    'flex items-center justify-between px-4 py-3 text-sm',
+                    isSource && 'bg-[rgba(var(--accent-rgb),0.08)]'
+                  )}
                 >
-                  {SENS_GAMES.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-sm text-[var(--text-muted)]">Czułość</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={sourceSens}
-                  onChange={(e) => setSourceSens(e.target.value)}
-                  className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 font-mono-nums text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-sm text-[var(--text-muted)]">DPI myszy</span>
-                <input
-                  type="number"
-                  step="50"
-                  min="100"
-                  max="32000"
-                  value={mouseDpi}
-                  onChange={(e) => setMouseDpi(e.target.value)}
-                  className="h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 font-mono-nums text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-xl border border-[rgba(var(--accent-rgb),0.26)] bg-[rgba(var(--accent-rgb),0.08)] p-3.5">
-                <div className="text-xs text-[var(--text-muted)]">Obrót 360°</div>
-                <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--accent-soft)]">
-                  {sensCalc.cm360.toFixed(1)} cm
-                </div>
-              </div>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
-                <div className="text-xs text-[var(--text-muted)]">Cale / 360°</div>
-                <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--text-primary)]">
-                  {sensCalc.inches360.toFixed(2)}″
-                </div>
-              </div>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
-                <div className="text-xs text-[var(--text-muted)]">eDPI</div>
-                <div className="mt-1 font-mono-nums text-xl font-semibold text-[var(--text-primary)]">
-                  {sensCalc.edpi}
-                </div>
-              </div>
-            </div>
-
-            <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-              {sensCalc.conversions.map((item) => {
-                const isSource = item.id === sourceGameId;
-                const isCopied = copiedGameId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={cn(
-                      'flex items-center justify-between px-4 py-3 text-sm',
-                      isSource && 'bg-[rgba(var(--accent-rgb),0.08)]'
-                    )}
-                  >
-                    <span className="font-medium text-[var(--text-primary)]">
-                      {item.name}
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {item.name}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono-nums font-semibold text-[var(--text-primary)]">
+                      {item.formatted}
                     </span>
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-mono-nums font-semibold text-[var(--text-primary)]">
-                        {item.formatted}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopySens(item.id, item.value.toFixed(item.decimals))
-                        }
-                        title="Kopiuj wartość"
-                        className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                      >
-                        {isCopied ? (
-                          <Check className="h-4 w-4 text-[var(--text-secondary)]" />
-                        ) : (
-                          <Copy className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopySens(item.id, item.value.toFixed(item.decimals))
+                      }
+                      title="Kopiuj wartość"
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                    >
+                      {isCopied ? (
+                        <Check className="h-4 w-4 text-[var(--text-secondary)]" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-          </Card>
-          )}
-        </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
       )}
     </div>
   );

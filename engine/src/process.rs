@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use windows::Wdk::Graphics::Direct3D::{D3DKMT_SCHEDULINGPRIORITYCLASS, D3DKMTSetProcessSchedulingPriorityClass};
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LUID, STATUS_INFO_LENGTH_MISMATCH, WAIT_OBJECT_0};
+use windows::Wdk::System::Threading::ProcessIoPriority;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LUID, NTSTATUS, STATUS_INFO_LENGTH_MISMATCH, WAIT_OBJECT_0};
 use windows::Win32::Security::{
-    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_PROF_SINGLE_PROCESS_NAME,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_INC_BASE_PRIORITY_NAME, SE_PRIVILEGE_ENABLED,
+    SE_PROF_SINGLE_PROCESS_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -14,7 +16,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess,
+    ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess,
     OpenProcessToken, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SET_INFORMATION, PROCESS_SET_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME,
     PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, SetPriorityClass, SetProcessDefaultCpuSets,
@@ -25,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR, s, w};
+use windows::core::{BOOL, PCWSTR, PWSTR, s, w};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Proc {
@@ -84,6 +86,8 @@ pub struct Detail {
     pub title: String,
     pub cpu_percent: f64,
     pub memory_bytes: u64,
+    /// Everything the process read and wrote per second, cached files included.
+    pub io_bytes_per_sec: u64,
     pub priority: &'static str,
     pub suspended: bool,
     pub path: String,
@@ -95,12 +99,21 @@ struct Raw {
     created: i64,
     /// Kernel + user time in 100 ns units.
     busy: i64,
+    /// Bytes read and written since the process started.
+    io: i64,
+}
+
+struct Seen {
+    created: i64,
+    busy: i64,
+    io: i64,
+    path: String,
 }
 
 /// CPU use is a difference between two readings, so the last one is kept.
 pub struct Sample {
     at: Instant,
-    seen: HashMap<u32, (i64, i64, String)>,
+    seen: HashMap<u32, Seen>,
 }
 
 const MIN_SAMPLE: Duration = Duration::from_millis(200);
@@ -158,6 +171,7 @@ fn snapshot() -> Result<Vec<Raw>, String> {
                     title: String::new(),
                     cpu_percent: 0.0,
                     memory_bytes: p.WorkingSetSize as u64,
+                    io_bytes_per_sec: 0,
                     priority: priority_name(p.BasePriority),
                     // State 5 is Waiting, reason 5 is Suspended
                     suspended: !threads.is_empty() && threads.iter().all(|t| t.ThreadState == 5 && t.WaitReason == 5),
@@ -165,6 +179,8 @@ fn snapshot() -> Result<Vec<Raw>, String> {
                 },
                 created: time(24),
                 busy: time(32) + time(40),
+                // Also undocumented: three operation counts, then bytes read, written and other
+                io: p.Reserved7[3].saturating_add(p.Reserved7[4]),
             });
         }
         if p.NextEntryOffset == 0 {
@@ -187,16 +203,18 @@ fn sample(mut raw: Vec<Raw>, last: Option<&Sample>) -> (Vec<Detail>, Sample) {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
     let mut seen = HashMap::with_capacity(raw.len());
     for r in &mut raw {
-        let known = last.and_then(|l| Some((l, l.seen.get(&r.detail.pid).filter(|k| k.0 == r.created)?)));
+        let known = last.and_then(|l| Some((l, l.seen.get(&r.detail.pid).filter(|k| k.created == r.created)?)));
         r.detail.path = match known {
-            Some((l, (_, busy, path))) => {
-                let spent = (r.busy - busy) as f64 / 1e7 / (at - l.at).as_secs_f64().max(0.001);
+            Some((l, k)) => {
+                let seconds = (at - l.at).as_secs_f64().max(0.001);
+                let spent = (r.busy - k.busy) as f64 / 1e7 / seconds;
+                r.detail.io_bytes_per_sec = ((r.io - k.io).max(0) as f64 / seconds) as u64;
                 r.detail.cpu_percent = (spent / threads * 1000.0).round().clamp(0.0, 1000.0) / 10.0;
-                path.clone()
+                k.path.clone()
             }
             None => image_path(r.detail.pid),
         };
-        seen.insert(r.detail.pid, (r.created, r.busy, r.detail.path.clone()));
+        seen.insert(r.detail.pid, Seen { created: r.created, busy: r.busy, io: r.io, path: r.detail.path.clone() });
     }
     (raw.into_iter().map(|r| r.detail).collect(), Sample { at, seen })
 }
@@ -261,10 +279,69 @@ pub fn set_priority(pid: u32, level: &str) -> Result<(), String> {
     let class = match level {
         "high" => HIGH_PRIORITY_CLASS,
         "above_normal" => ABOVE_NORMAL_PRIORITY_CLASS,
+        "below_normal" => BELOW_NORMAL_PRIORITY_CLASS,
+        "idle" => IDLE_PRIORITY_CLASS,
         _ => NORMAL_PRIORITY_CLASS,
     };
     let h = open(pid, PROCESS_SET_INFORMATION)?;
     unsafe { SetPriorityClass(h.0, class) }.map_err(|e| e.message().to_string())
+}
+
+fn nt_ok(status: i32) -> Result<(), String> {
+    if status >= 0 { Ok(()) } else { Err(NTSTATUS(status).to_hresult().message().to_string()) }
+}
+
+pub fn set_io_priority(pid: u32, level: &str) -> Result<(), String> {
+    type Set = unsafe extern "system" fn(HANDLE, i32, *const u32, u32) -> i32;
+    let hint: u32 = match level {
+        "very_low" => 0,
+        "low" => 1,
+        _ => 2,
+    };
+    let h = open(pid, PROCESS_SET_INFORMATION)?;
+    unsafe {
+        let ntdll = GetModuleHandleW(w!("ntdll.dll")).map_err(|e| e.message().to_string())?;
+        let f = GetProcAddress(ntdll, s!("NtSetInformationProcess")).ok_or("NtSetInformationProcess")?;
+        let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f);
+        nt_ok(set(h.0, ProcessIoPriority.0, &hint, 4))
+    }
+}
+
+pub fn set_gpu_priority(pid: u32, level: &str) -> Result<(), String> {
+    let class = match level {
+        "below_normal" => 1,
+        "above_normal" => 3,
+        "high" => 4,
+        _ => 2,
+    };
+    let h = open(pid, PROCESS_SET_INFORMATION)?;
+    // Windows may refuse the raised levels without it; that refusal is what gets reported
+    let _ = enable_privilege(SE_INC_BASE_PRIORITY_NAME);
+    nt_ok(unsafe { D3DKMTSetProcessSchedulingPriorityClass(h.0, D3DKMT_SCHEDULINGPRIORITYCLASS(class)) }.0)
+}
+
+/// What a program rule changes. A missing field is left as the program set it.
+#[derive(Deserialize)]
+pub struct Rule {
+    priority: Option<String>,
+    io: Option<String>,
+    gpu: Option<String>,
+    /// CPU Set ids, resolved by the caller. Empty clears the restriction.
+    #[serde(skip)]
+    pub cpu_sets: Option<Vec<u32>>,
+}
+
+/// Returns (setting, error) for each part Windows refused, or None when the process is already gone.
+pub fn apply_rule(target: &Proc, rule: &Rule) -> Option<Vec<(&'static str, String)>> {
+    still_there(std::slice::from_ref(target)).first()?;
+    let pid = target.pid;
+    let done = [
+        ("priority", rule.priority.as_ref().map(|l| set_priority(pid, l))),
+        ("io", rule.io.as_ref().map(|l| set_io_priority(pid, l))),
+        ("gpu", rule.gpu.as_ref().map(|l| set_gpu_priority(pid, l))),
+        ("cpus", rule.cpu_sets.as_ref().map(|ids| set_cpu_sets(pid, ids))),
+    ];
+    Some(done.into_iter().filter_map(|(what, r)| Some((what, r?.err()?))).collect())
 }
 
 /// An empty list clears the restriction.
@@ -309,7 +386,7 @@ pub fn resume(wanted: &[Proc]) -> (Vec<Proc>, Vec<Proc>) {
 pub struct Failed {
     name: String,
     pid: u32,
-    error: String,
+    pub error: String,
 }
 
 /// Returns (ended, alive but refused). Processes that were already gone are in neither list.
@@ -380,22 +457,28 @@ fn free_memory() -> u64 {
     if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() { m.ullAvailPhys } else { 0 }
 }
 
+fn enable_privilege(name: PCWSTR) -> Option<()> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).ok()?;
+        let token = Handle(token);
+        let mut luid = LUID::default();
+        LookupPrivilegeValueW(None, name, &mut luid).ok()?;
+        let wanted = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
+        };
+        AdjustTokenPrivileges(token.0, false, Some(&wanted), 0, None, None).ok()
+    }
+}
+
 /// Drops the cached file pages Windows keeps in the standby list. None without administrator rights.
 pub fn purge_standby() -> Option<u64> {
     type Set = unsafe extern "system" fn(u32, *const u32, u32) -> i32;
     const MEMORY_LIST: u32 = 80;
     const PURGE_STANDBY: u32 = 4;
     unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).ok()?;
-        let token = Handle(token);
-        let mut luid = LUID::default();
-        LookupPrivilegeValueW(None, SE_PROF_SINGLE_PROCESS_NAME, &mut luid).ok()?;
-        let wanted = TOKEN_PRIVILEGES {
-            PrivilegeCount: 1,
-            Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
-        };
-        AdjustTokenPrivileges(token.0, false, Some(&wanted), 0, None, None).ok()?;
+        enable_privilege(SE_PROF_SINGLE_PROCESS_NAME)?;
         let f = GetProcAddress(GetModuleHandleW(w!("ntdll.dll")).ok()?, s!("NtSetSystemInformation"))?;
         let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f);
         let before = free_memory();
@@ -429,6 +512,55 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_reaches_windows_and_can_be_cleared() {
+        use windows::Wdk::System::Threading::NtQueryInformationProcess;
+        use windows::Win32::System::Threading::{GetPriorityClass, GetProcessDefaultCpuSets};
+
+        let mut child = Command::new("ping.exe").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let me = Proc { name: "ping.exe".into(), pid: child.id() };
+        let h = open(me.pid, PROCESS_QUERY_LIMITED_INFORMATION).unwrap();
+        let read = || unsafe {
+            let (mut io, mut len, mut sets, mut n) = (9u32, 0u32, [0u32; 64], 0u32);
+            assert!(NtQueryInformationProcess(h.0, ProcessIoPriority, (&raw mut io).cast(), 4, &mut len).is_ok());
+            assert!(GetProcessDefaultCpuSets(h.0, Some(&mut sets), &mut n).as_bool());
+            (GetPriorityClass(h.0), io, sets[..n as usize].to_vec())
+        };
+        let first = crate::cpu::topology()[0].id;
+        let rule = |p: &str, io: &str, ids: Vec<u32>| Rule {
+            priority: Some(p.into()), io: Some(io.into()), gpu: None, cpu_sets: Some(ids),
+        };
+
+        assert_eq!(apply_rule(&me, &rule("below_normal", "low", vec![first])), Some(vec![]));
+        assert_eq!(read(), (BELOW_NORMAL_PRIORITY_CLASS.0, 1, vec![first]));
+        let nothing = Rule { priority: None, io: None, gpu: None, cpu_sets: None };
+        assert_eq!(apply_rule(&me, &nothing), Some(vec![]));
+        assert_eq!(read(), (BELOW_NORMAL_PRIORITY_CLASS.0, 1, vec![first]));
+        assert_eq!(apply_rule(&me, &rule("normal", "normal", vec![])), Some(vec![]));
+        assert_eq!(read(), (NORMAL_PRIORITY_CLASS.0, 2, vec![]));
+
+        // A console program never loads the graphics part of Windows, so there is nothing to prioritise
+        let gpu_only = Rule { gpu: Some("high".into()), ..nothing };
+        assert_eq!(apply_rule(&me, &gpu_only).unwrap()[0].0, "gpu");
+        let reused = Proc { name: "other.exe".into(), pid: me.pid };
+        assert!(apply_rule(&reused, &gpu_only).is_none());
+        child.kill().unwrap();
+    }
+
+    #[test]
+    fn gpu_priority_of_a_graphics_program_changes() {
+        use windows::Wdk::Graphics::Direct3D::D3DKMTGetProcessSchedulingPriorityClass;
+        let read = || unsafe {
+            let mut gpu = D3DKMT_SCHEDULINGPRIORITYCLASS(-1);
+            assert!(D3DKMTGetProcessSchedulingPriorityClass(GetCurrentProcess(), &mut gpu).is_ok());
+            gpu.0
+        };
+        for (level, class) in [("high", 4), ("below_normal", 1), ("normal", 2)] {
+            set_gpu_priority(std::process::id(), level).unwrap();
+            assert_eq!(read(), class);
+        }
+    }
+
+    #[test]
     fn lists_load_state_and_path_then_kills_only_the_named_process() {
         let exe = format!("{}\\System32\\ping.exe", std::env::var("SystemRoot").unwrap());
         let mut child = Command::new(exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
@@ -450,6 +582,12 @@ mod tests {
         let own = all.iter().find(|p| p.pid == std::process::id()).unwrap();
         assert!(own.cpu_percent > 0.0 && !own.suspended);
         assert!(all.iter().all(|p| p.pid > 0 && (0.0..=100.0).contains(&p.cpu_percent)));
+
+        let file = std::env::temp_dir().join(format!("fpsmax-io-{}", std::process::id()));
+        std::fs::write(&file, vec![1u8; 4 << 20]).unwrap();
+        let again = details(&mut last).unwrap();
+        std::fs::remove_file(file).unwrap();
+        assert!(again.iter().find(|p| p.pid == std::process::id()).unwrap().io_bytes_per_sec > 0);
 
         let reused = Proc { name: "other.exe".into(), pid: me.pid };
         assert!(kill(&[reused]).0.is_empty());

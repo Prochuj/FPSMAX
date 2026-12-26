@@ -13,85 +13,13 @@ import type {
 import { addActionLog } from './backup-manager';
 import { engine, type ProcRef } from './engine';
 import { getCachedGameExes } from './games-library';
+import { hasActiveRule } from './program-rules';
+import { isProtectedProcess, PROTECTED_PROCESS_BASES } from './protected-processes';
 
 const POLL_IDLE_INTERVAL_MS = 5000;
 const POLL_PENDING_INTERVAL_MS = 2000;
 const POLL_ACTIVE_GAME_INTERVAL_MS = 3000;
 const LOW_MEMORY_SHARE = 0.15;
-
-// Immutable safety whitelist — NEVER suspend, kill, or tamper with Anti-Cheat or critical Windows processes
-const PROTECTED_PROCESS_BASES = new Set([
-  // Anti-cheat drivers & services
-  'vgc',
-  'vgk',
-  'vgtray',
-  'easyanticheat',
-  'easyanticheat_eos',
-  'beservice',
-  'bedaisy',
-  'faceit',
-  'faceitclient',
-  'faceitservice',
-  'ricochet',
-  'punkbuster',
-  'pnkbstra',
-  'pnkbstrb',
-  'xhunter1',
-  'mhyprot2',
-  'equ8',
-  'gameguard',
-  'wellbia',
-  'nprotect',
-  // Critical Windows & shell processes
-  'system',
-  'idle',
-  'registry',
-  'smss',
-  'csrss',
-  'wininit',
-  'services',
-  'lsass',
-  'lsaiso',
-  'svchost',
-  'fontdrvhost',
-  'winlogon',
-  'dwm',
-  'explorer',
-  'sihost',
-  'taskhostw',
-  'ctfmon',
-  'runtimebroker',
-  'searchhost',
-  'startmenuexperiencehost',
-  'shellexperiencehost',
-  'audiodg',
-  'spoolsv',
-  'conhost',
-  'wudfhost',
-  'dashost',
-  'dllhost',
-  'msmpeng',
-  'securityhealthservice',
-  'securityhealthsystray',
-  'ntoskrnl',
-  'memcompression',
-  'powershell',
-  'pwsh',
-  'cmd',
-  // FPSMAX itself
-  'fpsmax',
-  'electron',
-]);
-
-const PROTECTED_PREFIXES = [
-  'vgc',
-  'vgk',
-  'easyanticheat',
-  'beservice',
-  'bedaisy',
-  'faceit',
-  'fpsmax',
-];
 
 const DEFAULT_CONFIG: AutoBoostConfig = {
   version: 2,
@@ -102,6 +30,7 @@ const DEFAULT_CONFIG: AutoBoostConfig = {
   enableKernelTimer: true,
   trimBackgroundRam: true,
   suspendBackgroundProcesses: false,
+  pauseSteamUi: false,
   suspendList: ['chrome.exe', 'msedge.exe', 'opera.exe', 'Spotify.exe'],
   excludeGames: [],
   borderlessGames: [],
@@ -127,6 +56,7 @@ let activeGameExe: string | null = null;
 let activeGamePid: number | null = null;
 let pendingGame: PendingGameDetection | null = null;
 let suspended: RunningProcessEntry[] = [];
+let steamUiPaused = false;
 let lastEvent: string | null = null;
 
 let timerResolutionMs: number | null = null;
@@ -186,10 +116,11 @@ function ensureConfigLoaded(): void {
     config = { ...DEFAULT_CONFIG };
   }
 
-  if (config.enabled) {
-    startWatchdogLoop();
-  }
+  if (isWatching()) startWatchdogLoop();
 }
+
+/** Pausing Steam during games works with or without Auto-Boost. */
+const isWatching = (): boolean => config.enabled || config.pauseSteamUi;
 
 function saveConfig(): void {
   try {
@@ -237,14 +168,67 @@ async function resumeProcesses(targets: RunningProcessEntry[]): Promise<number |
 }
 
 /** Resumes everything we suspended. The record is kept if that fails, so the next start can retry. */
-async function resumeSuspended(): Promise<number> {
+async function resumeSuspended(keepSteam = false): Promise<number> {
   const all = [...suspended, ...readPersistedSuspended()];
   const unique = all.filter((e, i) => all.findIndex((o) => o.pid === e.pid) === i);
-  const resumed = await resumeProcesses(unique);
+  const kept = keepSteam ? suspended.filter(isSteam) : [];
+  const resumed = await resumeProcesses(unique.filter((p) => !kept.some((k) => k.pid === p.pid)));
   if (resumed === null) return 0;
-  suspended = [];
-  persistSuspended([]);
+  suspended = kept;
+  steamUiPaused = kept.length > 0;
+  persistSuspended(kept);
   return resumed;
+}
+
+const isSteam = (p: RunningProcessEntry): boolean => p.name.toLowerCase() === 'steam.exe';
+
+/**
+ * Returns false when it is paused already and throws when Windows or Steam refuses.
+ * steam.exe joins the suspended list, so everything that resumes programs restores its interface too.
+ */
+async function pauseSteamUi(running: RunningProcessEntry[]): Promise<boolean> {
+  const steam = running.find(isSteam);
+  if (!steam) throw new Error('Steam nie jest uruchomiony.');
+  if (suspended.some((p) => p.pid === steam.pid)) return false;
+  // A Steam that was closed while paused leaves its old entry behind
+  const others = suspended.filter((p) => !isSteam(p));
+  persistSuspended([...others, steam]);
+  try {
+    await engine.call('pause_steam', { target: steam });
+  } catch (err) {
+    persistSuspended(suspended);
+    throw err;
+  }
+  suspended = [...others, steam];
+  steamUiPaused = true;
+  return true;
+}
+
+async function restoreSteamUi(): Promise<boolean> {
+  if ((await resumeProcesses(suspended.filter(isSteam))) === null) return false;
+  suspended = suspended.filter((p) => !isSteam(p));
+  steamUiPaused = false;
+  persistSuspended(suspended);
+  return true;
+}
+
+export const isSteamUiPaused = (): boolean => steamUiPaused;
+
+/** Manual switch, for example to answer a chat during a game. */
+export async function setSteamUiPaused(paused: boolean): Promise<ActionResult> {
+  ensureConfigLoaded();
+  if (!paused) {
+    return (await restoreSteamUi())
+      ? { success: true, message: 'Przywrócono interfejs Steam. Okna wrócą za kilka sekund.' }
+      : { success: false, message: 'Nie udało się przywrócić interfejsu Steam. Spróbuj ponownie.' };
+  }
+  try {
+    await pauseSteamUi(await listRunningProcesses());
+    return { success: true, message: 'Wyłączono interfejs Steam.' };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return { success: false, message: `Nie udało się wyłączyć interfejsu Steam: ${reason}` };
+  }
 }
 
 /** Runs at app start: frees processes a crash left frozen, then arms the watchdog if it is enabled. */
@@ -252,16 +236,6 @@ export async function initGameBooster(): Promise<void> {
   const leftovers = readPersistedSuspended();
   if (leftovers.length > 0 && (await resumeProcesses(leftovers)) !== null) persistSuspended([]);
   ensureConfigLoaded();
-}
-
-function isProtectedProcess(exeName: string): boolean {
-  const base = exeName.trim().toLowerCase().replace(/\.exe$/i, '');
-  if (!base) return true;
-  if (PROTECTED_PROCESS_BASES.has(base)) return true;
-  for (const prefix of PROTECTED_PREFIXES) {
-    if (base.startsWith(prefix)) return true;
-  }
-  return false;
 }
 
 function formatTimeShort(): string {
@@ -368,6 +342,7 @@ async function activateBoostForGame(
       const lower = proc.name.toLowerCase();
       const base = lower.replace(/\.exe$/i, '');
       if (proc.pid === pid || proc.pid === process.pid) continue;
+      if (suspended.some((p) => p.pid === proc.pid)) continue;
       if (isProtectedProcess(lower)) continue;
       if (targets.has(lower) || targets.has(base) || targets.has(`${base}.exe`)) {
         candidates.push(proc);
@@ -375,7 +350,10 @@ async function activateBoostForGame(
     }
   }
 
-  const tuned = await applyPriorityAndCores(pid, config.gamePriority, config.cpuAffinityProfile);
+  // The user's own rule for this program wins over the general setting
+  const tuned = hasActiveRule(exeName)
+    ? { priority: false, cores: null }
+    : await applyPriorityAndCores(pid, config.gamePriority, config.cpuAffinityProfile);
   if (tuned.priority) actions.push(`priorytet=${config.gamePriority}`);
   if (tuned.cores) actions.push(`preferowane wątki CPU: ${tuned.cores}`);
 
@@ -389,10 +367,15 @@ async function activateBoostForGame(
 
   if (candidates.length > 0) {
     // Recorded before suspending: if we die halfway the next start knows what may be frozen
-    persistSuspended(candidates);
-    suspended = await engine.call<ProcRef[]>('suspend', { targets: candidates }).catch(() => candidates);
+    persistSuspended([...suspended, ...candidates]);
+    const done = await engine.call<ProcRef[]>('suspend', { targets: candidates }).catch(() => candidates);
+    suspended.push(...done);
     persistSuspended(suspended);
-    if (suspended.length > 0) actions.push(`wstrzymano ${suspended.length} proc. w tle`);
+    if (done.length > 0) actions.push(`wstrzymano ${done.length} proc. w tle`);
+  }
+
+  if (config.pauseSteamUi && (await pauseSteamUi(runningProcesses).catch(() => false))) {
+    actions.push('wyłączono interfejs Steam');
   }
 
   // 2. Kernel Timer Resolution
@@ -417,9 +400,24 @@ async function activateBoostForGame(
   }).catch(() => {});
 }
 
-async function deactivateBoostAfterGameExit(reason: string): Promise<void> {
+/** The automatic Steam option on its own, with Auto-Boost off. */
+async function pauseSteamForGame(game: PendingGameDetection, running: RunningProcessEntry[]): Promise<void> {
+  activeGameName = game.displayName;
+  activeGameExe = game.exeName;
+  activeGamePid = game.pid;
+  pendingGame = null;
+  const paused = await pauseSteamUi(running).catch(() => false);
+  if (!paused) return;
+  const details = `Wyłączono interfejs Steam na czas gry ${game.displayName}.`;
+  setLastEvent(details);
+  await addActionLog({ module: 'games', action: 'Interfejs Steam', status: 'success', details }).catch(() => {});
+}
+
+async function deactivateBoostAfterGameExit(reason: string, keepSteam: boolean): Promise<void> {
   const prevName = activeGameName;
-  const resumedCount = await resumeSuspended();
+  const steamWasPaused = steamUiPaused;
+  const resumedCount = await resumeSuspended(keepSteam);
+  if (steamWasPaused && !steamUiPaused) void engine.call('hide_steam').catch(() => undefined);
 
   if (timerStartedByAutoBoost) {
     await setKernelTimerResolution(false);
@@ -438,7 +436,7 @@ async function deactivateBoostAfterGameExit(reason: string): Promise<void> {
 
   await addActionLog({
     module: 'games',
-    action: 'Auto-Boost zakończony',
+    action: config.enabled ? 'Auto-Boost zakończony' : 'Gra zakończona',
     status: 'info',
     details: msg,
   }).catch(() => {});
@@ -461,7 +459,7 @@ export async function findRunningGame(): Promise<PendingGameDetection | null> {
 }
 
 async function watchdogTick(): Promise<void> {
-  if (!config.enabled || isPolling) return;
+  if (!isWatching() || isPolling) return;
   isPolling = true;
 
   try {
@@ -482,7 +480,8 @@ async function watchdogTick(): Promise<void> {
         activeGamePid = replacement.pid;
         return;
       }
-      await deactivateBoostAfterGameExit('Gra została zamknięta');
+      // Paused by hand means it comes back by hand
+      await deactivateBoostAfterGameExit('Gra została zamknięta', !config.pauseSteamUi);
       return;
     }
 
@@ -512,6 +511,10 @@ async function watchdogTick(): Promise<void> {
     }
 
     if (Date.now() - pendingGame.firstSeenAt >= delayMs) {
+      if (!config.enabled) {
+        await pauseSteamForGame(matched, running);
+        return;
+      }
       await activateBoostForGame(
         matched.displayName,
         matched.exeName,
@@ -533,20 +536,18 @@ function getNextPollDelayMs(): number {
 }
 
 function scheduleNextPoll(): void {
-  if (!config.enabled) return;
+  if (!isWatching()) return;
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(() => {
     void watchdogTick().finally(() => {
-      if (config.enabled) {
-        scheduleNextPoll();
-      }
+      if (isWatching()) scheduleNextPoll();
     });
   }, getNextPollDelayMs());
 }
 
 function startWatchdogLoop(): void {
   if (pollTimer) clearTimeout(pollTimer);
-  setLastEvent('Auto-Game-Boost Watchdog aktywny (interwał adaptacyjny 3–5s).');
+  if (config.enabled) setLastEvent('Auto-Game-Boost Watchdog aktywny (interwał adaptacyjny 3–5s).');
   scheduleNextPoll();
 }
 
@@ -577,6 +578,7 @@ export async function getAutoBoostStatus(): Promise<AutoBoostStatus> {
     activeGameName,
     activeGamePid,
     suspendedPids: suspended.map((p) => p.pid),
+    steamUiPaused,
     timerResolutionMs,
     lastEvent,
     config: {
@@ -593,6 +595,7 @@ export async function updateAutoBoostConfig(
 ): Promise<AutoBoostStatus> {
   ensureConfigLoaded();
   const wasEnabled = config.enabled;
+  const pausedSteamInGames = config.pauseSteamUi;
 
   config = {
     ...config,
@@ -613,15 +616,30 @@ export async function updateAutoBoostConfig(
   };
   saveConfig();
 
-  if (config.enabled && !wasEnabled) {
-    startWatchdogLoop();
-  } else if (!config.enabled && wasEnabled) {
+  if (config.enabled !== wasEnabled) {
     stopWatchdogLoop();
-    if (activeGamePid !== null || suspended.length > 0) {
-      await deactivateBoostAfterGameExit('Wyłączono Auto-Game-Boost');
+    if (config.enabled) {
+      // A game known only to the Steam option still has to be boosted, so let it be detected again
+      activeGamePid = null;
+    } else if (activeGamePid !== null || suspended.some((p) => !isSteam(p))) {
+      await deactivateBoostAfterGameExit('Wyłączono Auto-Game-Boost', true);
     } else {
       setLastEvent('Auto-Game-Boost Watchdog zatrzymany.');
     }
+  } else if (config.pauseSteamUi !== pausedSteamInGames && activeGamePid !== null) {
+    if (config.pauseSteamUi) await pauseSteamUi(await listRunningProcesses()).catch(() => false);
+    else if (steamUiPaused) await restoreSteamUi();
+  }
+
+  if (!isWatching()) {
+    stopWatchdogLoop();
+    if (pausedSteamInGames) {
+      activeGameName = null;
+      activeGameExe = null;
+      activeGamePid = null;
+    }
+  } else if (!pollTimer) {
+    startWatchdogLoop();
   }
 
   return getAutoBoostStatus();
@@ -726,7 +744,7 @@ export async function emergencyRevertAutoBoost(): Promise<ActionResult> {
 
   const resumedCount = await resumeSuspended();
 
-  if (activeGamePid !== null) {
+  if (activeGamePid !== null && !hasActiveRule(activeGameExe ?? '')) {
     await applyPriorityAndCores(activeGamePid, 'normal', 'default');
   }
 
@@ -734,6 +752,7 @@ export async function emergencyRevertAutoBoost(): Promise<ActionResult> {
   timerStartedByAutoBoost = false;
 
   config.enabled = false;
+  config.pauseSteamUi = false;
   saveConfig();
   stopWatchdogLoop();
 

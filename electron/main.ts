@@ -24,6 +24,7 @@ import type {
   LegacyPanelId,
   OverlayConfig,
   ProcessPriorityLevel,
+  ProgramRule,
   ProfileId,
   ShortcutGroup,
   SystemTelemetry,
@@ -77,10 +78,22 @@ import {
   emergencyRevertAutoBoost,
   getAutoBoostStatus,
   initGameBooster,
+  isSteamUiPaused,
   setKernelTimerResolution,
   testAutoBoost,
+  setSteamUiPaused,
   updateAutoBoostConfig,
 } from './services/game-booster';
+import {
+  deleteProgramRule,
+  disposeProgramRules,
+  getCpuTimes,
+  getLiveCounters,
+  getCpuTopology,
+  getProgramRules,
+  initProgramRules,
+  saveProgramRule,
+} from './services/program-rules';
 import {
   armFpsTest,
   captureArmedRun,
@@ -178,7 +191,7 @@ import {
 } from './services/startup-processes';
 
 // Chromium & V8 RAM/CPU optimizations (must run before app.whenReady())
-// Keep hardware acceleration & WebGL2 enabled for acrylic glass, transparent overlay, and GPU benchmark.
+// Keep hardware acceleration enabled for acrylic glass and the transparent overlay.
 app.commandLine.appendSwitch(
   'disable-features',
   [
@@ -746,6 +759,12 @@ function createSystemTray(): void {
             void flushDns();
           },
         },
+        {
+          label: isSteamUiPaused() ? 'Przywróć interfejs Steam' : 'Wyłącz interfejs Steam',
+          click: () => {
+            void setSteamUiPaused(!isSteamUiPaused());
+          },
+        },
         { type: 'separator' },
         {
           label: overlayConfig.visible
@@ -934,6 +953,7 @@ function registerIpcHandlers(): void {
     lastTelemetrySnapshot = data;
     return data;
   });
+  ipcMain.handle('telemetry:getCounters', () => getLiveCounters());
   ipcMain.handle('telemetry:getGpuStats', async () => {
     if (!isAnyUiVisible() && lastGpuStatsSnapshot !== null) {
       return lastGpuStatsSnapshot;
@@ -983,6 +1003,12 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('autoboost:test', (_e, gameExe?: string) => testAutoBoost(gameExe));
   ipcMain.handle('autoboost:emergencyRevert', () => emergencyRevertAutoBoost());
+  ipcMain.handle('steam:setUiPaused', (_e, paused: boolean) => setSteamUiPaused(paused === true));
+  ipcMain.handle('rules:getAll', () => getProgramRules());
+  ipcMain.handle('rules:save', (_e, rule: ProgramRule) => saveProgramRule(rule));
+  ipcMain.handle('rules:delete', (_e, exe: string) => deleteProgramRule(exe));
+  ipcMain.handle('rules:cpuTopology', () => getCpuTopology());
+  ipcMain.handle('rules:cpuTimes', () => getCpuTimes());
   ipcMain.handle('autoboost:setKernelTimer', (_e, enabled: boolean) =>
     setKernelTimerResolution(enabled)
   );
@@ -1184,6 +1210,7 @@ if (!hasSingleInstanceLock) {
     createSystemTray();
     registerOverlayShortcut();
     void initGameBooster().catch(() => undefined);
+    initProgramRules();
     initFpsMonitor((channel, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
     }, appSettings.measureFps);
@@ -1211,6 +1238,7 @@ if (!hasSingleInstanceLock) {
     cancelIdleMemoryTrim();
     globalShortcut.unregisterAll();
     disposeTelemetry();
+    disposeProgramRules();
     disposeGameBooster();
     flushPendingPersistenceSync();
     flushPendingStateWritesSync();

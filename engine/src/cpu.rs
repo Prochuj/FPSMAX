@@ -1,12 +1,17 @@
 //! Which logical processors a game should prefer. Uses CPU Sets (a scheduler hint), not hard affinity:
 //! the game still sees every core, and Windows may use the others under load.
+use serde::Serialize;
 use windows::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Serialize, Clone, Copy, Debug)]
 pub struct Cpu {
+    #[serde(skip)]
     pub id: u32,
-    pub logical: u8,
+    /// Unlike `id` this stays the same after a restart, so rules store it. Unique across processor groups, like the two below.
+    pub logical: u32,
+    pub core: u32,
+    pub cache: u32,
     pub efficiency: u8,
 }
 
@@ -22,7 +27,15 @@ pub fn topology() -> Vec<Cpu> {
         while at < len as usize {
             let e = &*base.add(at).cast::<SYSTEM_CPU_SET_INFORMATION>();
             let c = &e.Anonymous.CpuSet;
-            out.push(Cpu { id: c.Id, logical: c.LogicalProcessorIndex, efficiency: c.EfficiencyClass });
+            // Windows numbers processors, cores and caches from 0 in every group of 64
+            let unique = |i: u8| c.Group as u32 * 64 + i as u32;
+            out.push(Cpu {
+                id: c.Id,
+                logical: unique(c.LogicalProcessorIndex),
+                core: unique(c.CoreIndex),
+                cache: unique(c.LastLevelCacheIndex),
+                efficiency: c.EfficiencyClass,
+            });
             at += e.Size as usize;
         }
         out
@@ -45,12 +58,17 @@ pub fn select(cpus: &[Cpu], profile: &str) -> Vec<u32> {
     if pick.len() < 4 { Vec::new() } else { pick }
 }
 
+/// CPU Set ids of the given logical processors; ones this computer does not have are left out.
+pub fn ids(cpus: &[Cpu], logical: &[u32]) -> Vec<u32> {
+    cpus.iter().filter(|c| logical.contains(&c.logical)).map(|c| c.id).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn cpus(classes: &[u8]) -> Vec<Cpu> {
-        classes.iter().enumerate().map(|(i, &e)| Cpu { id: 256 + i as u32, logical: i as u8, efficiency: e }).collect()
+        classes.iter().enumerate().map(|(i, &e)| Cpu { id: 256 + i as u32, logical: i as u32, core: i as u32, cache: 0, efficiency: e }).collect()
     }
 
     #[test]
@@ -71,6 +89,11 @@ mod tests {
         assert_eq!(select(&cpus(&[0; 8]), "no-cpu0").len(), 7);
         assert!(select(&cpus(&[0; 8]), "default").is_empty());
         assert!(select(&[], "performance-cores").is_empty());
+    }
+
+    #[test]
+    fn rule_threads_map_to_ids_and_unknown_ones_are_dropped() {
+        assert_eq!(ids(&cpus(&[0; 4]), &[1, 3, 40]), vec![257, 259]);
     }
 
     #[test]

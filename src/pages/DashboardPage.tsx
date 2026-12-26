@@ -40,6 +40,7 @@ import {
   type ModulePageProps,
 } from '../components/ui';
 import { SmoothnessCard } from '../components/SmoothnessCard';
+import { LiveStats } from '../components/LiveStats';
 import { useTelemetryStore, type TelemetryHistory } from '../lib/telemetry-store';
 import type { NavSectionId } from '../components/Sidebar';
 
@@ -118,6 +119,18 @@ const DashboardHealthGauge = memo(function DashboardHealthGauge({
   );
 });
 
+/** Average and highest value of the last five minutes. */
+function HistoryRange({ data, unit }: { data: number[]; unit: string }) {
+  if (data.length < 2) return null;
+  const average = data.reduce((a, b) => a + b, 0) / data.length;
+  return (
+    <div className="flex justify-between text-xs text-[var(--text-muted)]" title="Z ostatnich 5 minut">
+      <span>śr. {Math.round(average)}{unit}</span>
+      <span>maks. {Math.round(Math.max(...data))}{unit}</span>
+    </div>
+  );
+}
+
 const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
   onNavigate,
 }: {
@@ -172,6 +185,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           {telemetry?.cpuName || 'Odczytywanie…'}
         </div>
         <Sparkline data={telemetryHistory.cpu} height={36} />
+        <HistoryRange data={telemetryHistory.cpu} unit="%" />
       </Card>
 
       <Card
@@ -190,6 +204,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           {telemetry ? `${formatBytes(freeRamBytes)} wolne` : 'Odczytywanie…'}
         </div>
         <Sparkline data={telemetryHistory.ram} height={36} color="var(--text-muted)" />
+        <HistoryRange data={telemetryHistory.ram} unit="%" />
       </Card>
 
       <Card
@@ -211,6 +226,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           {gpuSecondaryLine}
         </div>
         <Sparkline data={telemetryHistory.gpu} height={36} color="var(--text-muted)" />
+        <HistoryRange data={telemetryHistory.gpu} unit={primaryGpu?.utilizationPercent != null ? '%' : '°C'} />
       </Card>
 
       <Card
@@ -240,6 +256,7 @@ const DashboardTelemetryGrid = memo(function DashboardTelemetryGrid({
           {telemetry?.networkName || 'Połączenie sieciowe'}
         </div>
         <Sparkline data={telemetryHistory.ping} height={36} color="var(--text-muted)" />
+        <HistoryRange data={telemetryHistory.ping.filter((ms) => ms > 0)} unit=" ms" />
       </Card>
     </div>
   );
@@ -987,6 +1004,8 @@ export function DashboardPage({
 
       {/* 4 SPACIOUS TELEMETRY CARDS (localized telemetry subscription) */}
       <DashboardTelemetryGrid onNavigate={onNavigate} />
+
+      <LiveStats onNotify={onNotify} onNavigate={onNavigate} />
 
       {/* ZALECENIA (CLEAN SINGLE-COLUMN SECTION WITH DEEP LINKS) */}
       <section className="flex flex-col gap-4 pt-1">

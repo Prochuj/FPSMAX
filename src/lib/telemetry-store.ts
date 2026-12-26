@@ -13,7 +13,7 @@ export interface TelemetrySnapshot {
   history: TelemetryHistory;
 }
 
-const MAX_HISTORY = 24;
+const MAX_HISTORY = 120; // five minutes
 const POLL_INTERVAL_MS = 2500;
 const STALE_MS = 1500;
 
