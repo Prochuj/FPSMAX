@@ -103,10 +103,6 @@ let startupItemsCache: { data: StartupItem[]; at: number } | null = null;
 let startupItemsInFlight: Promise<StartupItem[]> | null = null;
 const STARTUP_CACHE_TTL_MS = 30_000;
 
-let processesCache: { data: ProcessInfo[]; at: number } | null = null;
-let processesInFlight: Promise<ProcessInfo[]> | null = null;
-const PROCESSES_CACHE_TTL_MS = 2_000;
-
 let servicesCache: { data: WindowsServiceInfo[]; at: number } | null = null;
 let servicesInFlight: Promise<WindowsServiceInfo[]> | null = null;
 const SERVICES_CACHE_TTL_MS = 30_000;
@@ -216,144 +212,77 @@ export async function getStartupItems(): Promise<StartupItem[]> {
   return list.map((i) => ({ ...i }));
 }
 
+interface NativeStartup {
+  run: { key: keyof typeof RUN_KEYS; name: string; command: string; enabled: boolean }[];
+  tasks: { path: string; name: string; command: string; enabled: boolean }[];
+}
+
+// Ids built from `location` are stored in backups, so these strings must not change
+const RUN_KEYS = {
+  hkcu: {
+    source: 'hkcu',
+    regHive: 'HKCU',
+    location: 'HKCU\\...\\Run',
+    regApprovedPath:
+      'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+  },
+  hklm: {
+    source: 'hklm',
+    regHive: 'HKLM',
+    location: 'HKLM\\...\\Run',
+    regApprovedPath:
+      'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+  },
+  hklm32: {
+    source: 'hklm',
+    regHive: 'HKLM',
+    location: 'HKLM\\WOW6432Node\\...\\Run',
+    regApprovedPath:
+      'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32',
+  },
+} as const;
+
 async function fetchStartupItemsInternal(): Promise<StartupItem[]> {
-  const script = `
-    $out = New-Object System.Collections.Generic.List[object]
-
-    function Get-ApprovedEnabled($approvedPath, $valName) {
-      try {
-        $item = Get-ItemProperty -Path $approvedPath -Name $valName -ErrorAction Stop
-        $bytes = $item.$valName
-        if ($bytes -is [byte[]] -and $bytes.Length -gt 0) {
-          # Even first byte (0x02, 0x06) = Enabled; Odd (0x03, 0x07) = Disabled
-          return (($bytes[0] % 2) -eq 0)
-        }
-      } catch {}
-      return $true
-    }
-
-    $regSources = @(
-      @{
-        Source = 'hkcu'
-        Hive = 'HKCU'
-        RunPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
-        ApprovedPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'
-        Location = 'HKCU\\...\\Run'
-        RequiresAdmin = $false
-      },
-      @{
-        Source = 'hklm'
-        Hive = 'HKLM'
-        RunPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run'
-        ApprovedPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'
-        Location = 'HKLM\\...\\Run'
-        RequiresAdmin = $true
-      },
-      @{
-        Source = 'hklm'
-        Hive = 'HKLM'
-        RunPath = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'
-        ApprovedPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32'
-        Location = 'HKLM\\WOW6432Node\\...\\Run'
-        RequiresAdmin = $true
-      }
-    )
-
-    foreach ($src in $regSources) {
-      if (Test-Path $src.RunPath) {
-        $key = Get-Item -Path $src.RunPath -ErrorAction SilentlyContinue
-        if ($key) {
-          foreach ($valName in $key.GetValueNames()) {
-            if ([string]::IsNullOrWhiteSpace($valName)) { continue }
-            $cmd = [string]$key.GetValue($valName)
-            $enabled = Get-ApprovedEnabled $src.ApprovedPath $valName
-            $out.Add([PSCustomObject]@{
-              id = "$($src.Source):$($src.Location):$valName"
-              name = $valName
-              command = $cmd
-              source = $src.Source
-              location = $src.Location
-              enabled = $enabled
-              requiresAdmin = $src.RequiresAdmin
-              regHive = $src.Hive
-              regApprovedPath = $src.ApprovedPath
-              regValueName = $valName
-            })
-          }
-        }
-      }
-    }
-
-    # Scheduled Tasks (non-Microsoft logon/boot triggers)
-    try {
-      $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-        $_.TaskPath -notlike '\\Microsoft\\Windows\\*' -and $_.State -ne 'Unknown'
-      })
-      foreach ($t in $tasks) {
-        $hasLogonOrBoot = $false
-        foreach ($trig in @($t.Triggers)) {
-          $typeName = $trig.CimClass.CimClassName
-          if ($typeName -match 'LogonTrigger|BootTrigger') {
-            $hasLogonOrBoot = $true
-            break
-          }
-        }
-        if (-not $hasLogonOrBoot) { continue }
-        $act = @($t.Actions | Select-Object -First 1)
-        $cmd = if ($act -and $act.Execute) { "$($act.Execute) $($act.Arguments)".Trim() } else { $t.TaskName }
-        $out.Add([PSCustomObject]@{
-          id = "task:$($t.TaskPath)$($t.TaskName)"
-          name = [string]$t.TaskName
-          command = $cmd
-          source = 'scheduled-task'
-          location = "Harmonogram ($($t.TaskPath))"
-          enabled = ($t.State -ne 'Disabled')
-          requiresAdmin = $true
-          taskName = [string]$t.TaskName
-          taskPath = [string]$t.TaskPath
-        })
-      }
-    } catch {}
-
-    $out | ConvertTo-Json -Depth 4 -Compress
-  `;
-
-  const res = await runPowerShell(script, 12000);
+  // A dead engine must not hide the startup folders below
+  const native = await engine.call<NativeStartup>('startup').catch(() => null);
   const records = new Map<string, InternalStartupRecord>();
+  const add = (
+    r: Omit<InternalStartupRecord, 'publisher' | 'impact'>
+  ): void => {
+    records.set(r.id, {
+      ...r,
+      publisher: inferPublisher(r.name, r.command),
+      impact: estimateStartupImpact(r.name, r.command),
+    });
+  };
 
-  if (res.ok && res.stdout) {
-    try {
-      const raw = JSON.parse(res.stdout) as unknown;
-      const arr = Array.isArray(raw) ? raw : [raw];
-      for (const item of arr) {
-        if (!item || typeof item !== 'object') continue;
-        const r = item as Record<string, unknown>;
-        const id = String(r.id ?? '');
-        const name = String(r.name ?? '');
-        const command = String(r.command ?? '');
-        if (!id || !name) continue;
-
-        const source = String(r.source ?? 'hkcu') as StartupSource;
-        records.set(id, {
-          id,
-          name,
-          publisher: inferPublisher(name, command),
-          command,
-          source,
-          location: String(r.location ?? ''),
-          enabled: Boolean(r.enabled),
-          impact: estimateStartupImpact(name, command),
-          requiresAdmin: Boolean(r.requiresAdmin),
-          regHive: r.regHive === 'HKLM' ? 'HKLM' : r.regHive === 'HKCU' ? 'HKCU' : undefined,
-          regApprovedPath: r.regApprovedPath ? String(r.regApprovedPath) : undefined,
-          regValueName: r.regValueName ? String(r.regValueName) : undefined,
-          taskName: r.taskName ? String(r.taskName) : undefined,
-          taskPath: r.taskPath ? String(r.taskPath) : undefined,
-        });
-      }
-    } catch {
-      // Fall through to folder items
-    }
+  for (const { key, name, command, enabled } of native?.run ?? []) {
+    const src = RUN_KEYS[key];
+    add({
+      id: `${src.source}:${src.location}:${name}`,
+      name,
+      command,
+      source: src.source,
+      location: src.location,
+      enabled,
+      requiresAdmin: src.regHive === 'HKLM',
+      regHive: src.regHive,
+      regApprovedPath: src.regApprovedPath,
+      regValueName: name,
+    });
+  }
+  for (const { path: taskPath, name, command, enabled } of native?.tasks ?? []) {
+    add({
+      id: `task:${taskPath}${name}`,
+      name,
+      command,
+      source: 'scheduled-task',
+      location: `Harmonogram (${taskPath})`,
+      enabled,
+      requiresAdmin: true,
+      taskName: name,
+      taskPath,
+    });
   }
 
   // Startup Folders (User + Common)
@@ -437,7 +366,7 @@ async function fetchStartupItemsInternal(): Promise<StartupItem[]> {
       return a.name.localeCompare(b.name, 'pl', { sensitivity: 'base' });
     });
 
-  startupItemsCache = { data: result, at: Date.now() };
+  if (native) startupItemsCache = { data: result, at: Date.now() };
   return result;
 }
 
@@ -629,6 +558,7 @@ const PROTECTED_PROCESSES = new Set([
   'explorer',
   'svchost',
   'memory compression',
+  'memcompression', // the same process as the kernel names it
   'ntoskrnl',
   'fontdrvhost',
   'sihost',
@@ -671,152 +601,36 @@ const PROTECTED_PROCESSES = new Set([
   'xhunter1',
 ]);
 
-const suspendedPids = new Set<number>();
-
 function isProcessProtected(name: string, pid: number): boolean {
   if (pid <= 4 || pid === process.pid || pid === process.ppid) return true;
   const normalized = name.trim().toLowerCase().replace(/\.exe$/, '');
   return PROTECTED_PROCESSES.has(normalized);
 }
 
-async function resolveProcessNameByPid(pid: number): Promise<string | null> {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
+const baseName = (imageName: string): string => imageName.replace(/\.exe$/i, '');
 
-  // Fast cache hit if process list was just fetched
-  if (processesCache && Date.now() - processesCache.at < 5_000) {
-    const cached = processesCache.data.find((p) => p.pid === pid);
-    if (cached) return cached.name;
-  }
+/** Always a fresh look: PIDs get reused, and the engine compares the full image name. */
+async function findProcess(pid: number): Promise<ProcRef | null> {
+  const all = await engine.call<ProcRef[]>('processes').catch(() => [] as ProcRef[]);
+  return all.find((p) => p.pid === pid) ?? null;
+}
 
-  // Fast native Windows lookup (~15ms, ~2MB RAM vs ~70MB PowerShell)
-  try {
-    const { stdout } = await execFileAsync(
-      'tasklist.exe',
-      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
-      { timeout: 3000, windowsHide: true, maxBuffer: 256 * 1024 }
-    );
-    const match = stdout.trim().match(/^"([^"]+)","(\d+)"/);
-    if (match && parseInt(match[2], 10) === pid) {
-      return match[1].replace(/\.exe$/i, '');
-    }
-    return null;
-  } catch {
-    return null;
-  }
+type NativeProcess = Omit<ProcessInfo, 'isSystem' | 'canKill'>;
+
+async function listProcesses(): Promise<NativeProcess[]> {
+  return engine.call<NativeProcess[]>('process_details');
 }
 
 export async function getProcesses(): Promise<ProcessInfo[]> {
-  if (processesCache && Date.now() - processesCache.at < PROCESSES_CACHE_TTL_MS) {
-    return processesCache.data.map((p) => ({ ...p }));
-  }
-  if (processesInFlight) {
-    const res = await processesInFlight;
-    return res.map((p) => ({ ...p }));
-  }
-
-  processesInFlight = fetchProcessesInternal().finally(() => {
-    processesInFlight = null;
+  return (await listProcesses()).map((p) => {
+    const isSystem = isProcessProtected(p.name, p.pid);
+    return { ...p, name: baseName(p.name), path: p.path || undefined, isSystem, canKill: !isSystem };
   });
-
-  const list = await processesInFlight;
-  return list.map((p) => ({ ...p }));
 }
 
-async function fetchProcessesInternal(): Promise<ProcessInfo[]> {
-  const cpuCount = Math.max(1, os.cpus().length);
-  const script = `
-    $cpuMap = @{}
-    try {
-      $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property IDProcess,PercentProcessorTime -ErrorAction SilentlyContinue
-      foreach ($p in $perf) {
-        if ($p.IDProcess -gt 0) {
-          $cpuMap[[int]$p.IDProcess] = [double]$p.PercentProcessorTime
-        }
-      }
-    } catch {}
-
-    $procs = @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 60)
-    $list = New-Object System.Collections.Generic.List[object]
-    foreach ($pr in $procs) {
-      $prio = 'Normal'
-      try { $prio = [string]$pr.PriorityClass } catch {}
-      $pPath = ''
-      try { $pPath = [string]$pr.Path } catch {}
-      $isSusp = $false
-      try {
-        $threads = $pr.Threads
-        if ($threads -and $threads.Count -gt 0) {
-          $allSusp = $true
-          foreach ($th in $threads) {
-            if ($th.ThreadState -ne 'Wait' -or $th.WaitReason -ne 'Suspended') {
-              $allSusp = $false
-              break
-            }
-          }
-          $isSusp = $allSusp
-        }
-      } catch {}
-
-      $rawCpu = if ($cpuMap.ContainsKey($pr.Id)) { $cpuMap[$pr.Id] } else { 0 }
-      $list.Add([PSCustomObject]@{
-        pid = [int]$pr.Id
-        name = [string]$pr.ProcessName
-        title = [string]$pr.MainWindowTitle
-        cpuRaw = $rawCpu
-        memoryBytes = [int64]$pr.WorkingSet64
-        priority = $prio
-        suspended = $isSusp
-        path = $pPath
-      })
-    }
-    $list | ConvertTo-Json -Depth 3 -Compress
-  `;
-
-  const res = await runPowerShell(script, 10000);
-  if (!res.ok || !res.stdout) return [];
-
-  try {
-    const raw = JSON.parse(res.stdout) as unknown;
-    const arr = Array.isArray(raw) ? raw : [raw];
-    const seenPids = new Set<number>();
-
-    const result = arr
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item) => {
-        const pid = Number(item.pid) || 0;
-        seenPids.add(pid);
-        const name = String(item.name ?? 'Unknown');
-        const protectedProc = isProcessProtected(name, pid);
-        const cpuRaw = Number(item.cpuRaw) || 0;
-        const cpuPercent = Math.min(100, Math.round((cpuRaw / cpuCount) * 10) / 10);
-        const isSusp = Boolean(item.suspended) || suspendedPids.has(pid);
-
-        return {
-          pid,
-          name,
-          title: String(item.title ?? ''),
-          cpuPercent,
-          memoryBytes: Math.max(0, Number(item.memoryBytes) || 0),
-          priority: String(item.priority ?? 'Normal'),
-          suspended: isSusp,
-          isSystem: protectedProc,
-          canKill: !protectedProc,
-          path: String(item.path ?? '') || undefined,
-        };
-      });
-
-    // Keep suspendedPids bounded by pruning stale PIDs when map grows
-    if (suspendedPids.size > 64) {
-      for (const pid of suspendedPids) {
-        if (!seenPids.has(pid)) suspendedPids.delete(pid);
-      }
-    }
-
-    processesCache = { data: result, at: Date.now() };
-    return result;
-  } catch {
-    return [];
-  }
+interface KillResult {
+  killed: ProcRef[];
+  failed: (ProcRef & { error: string })[];
 }
 
 export async function killProcess(pid: number): Promise<ActionResult> {
@@ -824,10 +638,11 @@ export async function killProcess(pid: number): Promise<ActionResult> {
     return { success: false, message: 'Nie można zakończyć krytycznego procesu systemu.' };
   }
 
-  const name = await resolveProcessNameByPid(pid);
-  if (!name) {
+  const proc = await findProcess(pid);
+  if (!proc) {
     return { success: false, message: `Proces o PID ${pid} już nie działa.` };
   }
+  const name = baseName(proc.name);
 
   if (isProcessProtected(name, pid)) {
     return {
@@ -836,24 +651,18 @@ export async function killProcess(pid: number): Promise<ActionResult> {
     };
   }
 
-  try {
-    await execFileAsync('taskkill.exe', ['/PID', String(pid), '/F'], {
-      timeout: 5000,
-      windowsHide: true,
-      maxBuffer: 256 * 1024,
-    });
-  } catch (err: unknown) {
-    const e = err as { stderr?: string; message?: string };
-    const errText = (e.stderr ?? e.message ?? 'odmowa dostępu').trim();
+  const res = await engine
+    .call<KillResult>('kill', { targets: [proc] })
+    .catch((err: Error) => ({ killed: [], failed: [{ ...proc, error: err.message }] }));
+  const error = res.failed[0]?.error;
+  if (error) {
     return {
       success: false,
-      requiresAdmin: /access|denied|odmowa/i.test(errText),
-      message: `Nie udało się zakończyć procesu „${name}” (PID ${pid}): ${errText}`,
+      requiresAdmin: /access|denied|odmowa/i.test(error),
+      message: `Nie udało się zakończyć procesu „${name}” (PID ${pid}): ${error}`,
     };
   }
 
-  suspendedPids.delete(pid);
-  processesCache = null;
   const msg = `Zakończono proces „${name}” (PID ${pid}).`;
   await addActionLog({
     module: 'startup',
@@ -1120,56 +929,8 @@ const HEAVY_APP_LABELS: Record<string, { displayName: string; description: strin
 const GENERIC_UPDATER_PATTERN =
   /(?:updater|autoupdate|updatehelper|updateservice|crashhandler|crashreporter|telemetry)$/i;
 
-interface TasklistProcessEntry {
-  imageName: string;
-  baseName: string;
-  normalized: string;
-  pid: number;
-  memoryBytes: number;
-}
-
-function parseTasklistCsv(stdout: string): TasklistProcessEntry[] {
-  const entries: TasklistProcessEntry[] = [];
-  const lines = stdout.split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line.startsWith('"')) continue;
-    const cols = line.match(/"([^"]*)"/g);
-    if (!cols || cols.length < 5) continue;
-    const imageName = cols[0].slice(1, -1).trim();
-    const pid = parseInt(cols[1].slice(1, -1).trim(), 10);
-    const memDigits = cols[4].slice(1, -1).replace(/[^\d]/g, '');
-    const memKb = memDigits ? parseInt(memDigits, 10) : 0;
-    if (!imageName || !Number.isInteger(pid) || pid <= 0) continue;
-    const baseName = imageName.replace(/\.exe$/i, '');
-    const normalized = baseName.toLowerCase();
-    entries.push({
-      imageName,
-      baseName,
-      normalized,
-      pid,
-      memoryBytes: Number.isFinite(memKb) && memKb > 0 ? memKb * 1024 : 0,
-    });
-  }
-  return entries;
-}
-
-async function listTasklistProcesses(): Promise<TasklistProcessEntry[]> {
-  try {
-    const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
-      timeout: 4000,
-      windowsHide: true,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    return parseTasklistCsv(stdout);
-  } catch {
-    return [];
-  }
-}
-
 export async function getBackgroundCleanupTargets(): Promise<BackgroundCleanupTarget[]> {
-  const running = await listTasklistProcesses();
-  if (running.length === 0) return [];
+  const running = await listProcesses();
 
   const groups = new Map<
     string,
@@ -1181,15 +942,16 @@ export async function getBackgroundCleanupTargets(): Promise<BackgroundCleanupTa
   >();
 
   for (const proc of running) {
-    if (isProcessProtected(proc.baseName, proc.pid)) continue;
-    if (CLEANUP_EXCLUDED_HELPERS.has(proc.normalized)) continue;
-    const existing = groups.get(proc.normalized);
+    if (isProcessProtected(proc.name, proc.pid)) continue;
+    const normalized = baseName(proc.name).toLowerCase();
+    if (CLEANUP_EXCLUDED_HELPERS.has(normalized)) continue;
+    const existing = groups.get(normalized);
     if (existing) {
       existing.pids.push(proc.pid);
       existing.memoryBytes += proc.memoryBytes;
     } else {
-      groups.set(proc.normalized, {
-        baseName: proc.baseName,
+      groups.set(normalized, {
+        baseName: baseName(proc.name),
         pids: [proc.pid],
         memoryBytes: proc.memoryBytes,
       });
@@ -1276,14 +1038,7 @@ export async function closeBackgroundProcesses(
     };
   }
 
-  const running = await listTasklistProcesses();
-  const byNormalized = new Map<string, TasklistProcessEntry[]>();
-  for (const proc of running) {
-    const list = byNormalized.get(proc.normalized);
-    if (list) list.push(proc);
-    else byNormalized.set(proc.normalized, [proc]);
-  }
-
+  const running = await listProcesses();
   let closedCount = 0;
   let failedCount = 0;
   let estimatedFreedBytes = 0;
@@ -1296,35 +1051,21 @@ export async function closeBackgroundProcesses(
       continue;
     }
 
-    const instances = (byNormalized.get(target) ?? []).filter(
-      (p) => !isProcessProtected(p.baseName, p.pid)
+    const instances = running.filter(
+      (p) => baseName(p.name).toLowerCase() === target && !isProcessProtected(p.name, p.pid)
     );
     if (instances.length === 0) continue;
 
-    const imageName = instances[0].imageName;
-    if (!/^[a-zA-Z0-9._\-\s]+\.exe$/i.test(imageName)) {
-      failedCount += instances.length;
-      continue;
-    }
-
-    try {
-      await execFileAsync('taskkill.exe', ['/F', '/IM', imageName], {
-        timeout: 5000,
-        windowsHide: true,
-        maxBuffer: 256 * 1024,
-      });
-      closedCount += instances.length;
-      closedNames.push(instances[0].baseName);
-      for (const inst of instances) {
-        suspendedPids.delete(inst.pid);
-        estimatedFreedBytes += inst.memoryBytes;
-      }
-    } catch {
-      failedCount += instances.length;
-    }
+    const res = await engine
+      .call<KillResult>('kill', { targets: instances.map(({ name, pid }) => ({ name, pid })) })
+      .catch(() => ({ killed: [], failed: instances }));
+    failedCount += res.failed.length;
+    if (res.killed.length === 0) continue;
+    const killed = new Set(res.killed.map((p) => p.pid));
+    closedCount += killed.size;
+    closedNames.push(baseName(instances[0].name));
+    for (const inst of instances) if (killed.has(inst.pid)) estimatedFreedBytes += inst.memoryBytes;
   }
-
-  processesCache = null;
 
   let ramBoostFreedBytes: number | undefined;
   if (boostRamAfter && closedCount > 0) {
@@ -1376,10 +1117,11 @@ async function toggleProcessSuspend(pid: number, suspend: boolean): Promise<Acti
     return { success: false, message: 'Operacja niedozwolona dla procesów systemowych.' };
   }
 
-  const name = await resolveProcessNameByPid(pid);
-  if (!name) {
+  const proc = await findProcess(pid);
+  if (!proc) {
     return { success: false, message: `Proces o PID ${pid} nie został znaleziony.` };
   }
+  const name = baseName(proc.name);
 
   if (isProcessProtected(name, pid)) {
     return {
@@ -1388,7 +1130,7 @@ async function toggleProcessSuspend(pid: number, suspend: boolean): Promise<Acti
     };
   }
 
-  const targets = [{ name, pid }];
+  const targets = [proc];
   const ok = await (suspend
     ? engine.call<ProcRef[]>('suspend', { targets }).then((done) => done.length > 0)
     : engine.call<{ resumed: ProcRef[] }>('resume', { targets }).then((r) => r.resumed.length > 0)
@@ -1401,9 +1143,6 @@ async function toggleProcessSuspend(pid: number, suspend: boolean): Promise<Acti
     };
   }
 
-  if (suspend) suspendedPids.add(pid);
-  else suspendedPids.delete(pid);
-  processesCache = null;
 
   const msg = `${suspend ? 'Wstrzymano' : 'Wznowiono'} proces „${name}” (PID ${pid}).`;
   await addActionLog({
@@ -1432,10 +1171,11 @@ export async function setProcessPriority(
     return { success: false, message: 'Nie można zmienić priorytetu procesu systemowego.' };
   }
 
-  const name = await resolveProcessNameByPid(pid);
-  if (!name) {
+  const proc = await findProcess(pid);
+  if (!proc) {
     return { success: false, message: `Proces PID ${pid} nie został znaleziony.` };
   }
+  const name = baseName(proc.name);
 
   if (isProcessProtected(name, pid)) {
     return {
@@ -1455,7 +1195,6 @@ export async function setProcessPriority(
     };
   }
 
-  processesCache = null;
   const msg = `Ustawiono priorytet (${priority}) dla procesu „${name}” (PID ${pid}).`;
   await addActionLog({
     module: 'startup',
@@ -1475,10 +1214,11 @@ export async function setProcessAffinity(
     return { success: false, message: 'Nie można zmienić koligacji CPU procesu systemowego.' };
   }
 
-  const name = await resolveProcessNameByPid(pid);
-  if (!name) {
+  const proc = await findProcess(pid);
+  if (!proc) {
     return { success: false, message: `Proces PID ${pid} nie został znaleziony.` };
   }
+  const name = baseName(proc.name);
 
   if (isProcessProtected(name, pid)) {
     return {
@@ -1504,7 +1244,6 @@ export async function setProcessAffinity(
     };
   }
 
-  processesCache = null;
   const msg = `Zastosowano profil koligacji CPU (${profile}) dla procesu „${name}” (PID ${pid}).`;
   await addActionLog({
     module: 'startup',
@@ -1518,144 +1257,19 @@ export async function setProcessAffinity(
 
 export async function boostRam(): Promise<RamBoostResult> {
   const beforeUsedBytes = Math.max(0, os.totalmem() - os.freemem());
-  const admin = await getAdminStatus().catch(() => ({ isAdmin: false }));
-  const protectedListPs = Array.from(PROTECTED_PROCESSES)
-    .map((n) => `'${escapePsSingle(n)}'`)
-    .join(',');
-
-  const script = `
-    $code = @'
-    using System;
-    using System.Diagnostics;
-    using System.Runtime.InteropServices;
-
-    public static class FpsmaxMemCleaner {
-      [DllImport("psapi.dll")]
-      public static extern bool EmptyWorkingSet(IntPtr hProcess);
-
-      [DllImport("ntdll.dll")]
-      public static extern uint NtSetSystemInformation(int infoClass, ref int info, int length);
-
-      [DllImport("advapi32.dll", SetLastError = true)]
-      public static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-
-      [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-      public static extern bool LookupPrivilegeValue(string lpSystemName, string lpName, out LUID lpLuid);
-
-      [DllImport("advapi32.dll", SetLastError = true)]
-      public static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, bool disableAll, ref TOKEN_PRIVILEGES newState, int bufferLength, IntPtr prevState, IntPtr returnLength);
-
-      [DllImport("kernel32.dll", SetLastError = true)]
-      public static extern bool CloseHandle(IntPtr hObject);
-
-      [StructLayout(LayoutKind.Sequential)]
-      public struct LUID { public uint LowPart; public int HighPart; }
-
-      [StructLayout(LayoutKind.Sequential)]
-      public struct TOKEN_PRIVILEGES {
-        public uint PrivilegeCount;
-        public LUID Luid;
-        public uint Attributes;
-      }
-
-      public static bool PurgeStandbyList() {
-        IntPtr token = IntPtr.Zero;
-        try {
-          if (!OpenProcessToken(Process.GetCurrentProcess().Handle, 0x0028, out token)) return false;
-          LUID luid;
-          if (!LookupPrivilegeValue(null, "SeProfileSingleProcessPrivilege", out luid)) return false;
-          TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES {
-            PrivilegeCount = 1,
-            Luid = luid,
-            Attributes = 0x00000002
-          };
-          AdjustTokenPrivileges(token, false, ref tp, Marshal.SizeOf(tp), IntPtr.Zero, IntPtr.Zero);
-          int cmd = 4; // MemoryPurgeStandbyList
-          uint status = NtSetSystemInformation(80, ref cmd, sizeof(int));
-          return status == 0;
-        } catch {
-          return false;
-        } finally {
-          if (token != IntPtr.Zero) CloseHandle(token);
-        }
-      }
-    }
-'@
-    Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
-    $protected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($n in @(${protectedListPs})) { [void]$protected.Add($n) }
-
-    $trimmed = 0
-    $deltaWs = 0L
-    $selfPid = ${process.pid}
-
-    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
-      if ($p.Id -le 4 -or $p.Id -eq $selfPid) { continue }
-      if ($protected.Contains($p.ProcessName)) { continue }
-      try {
-        $wsBefore = $p.WorkingSet64
-        if ($wsBefore -lt 8MB) { continue }
-        $h = $p.Handle
-        if ($h -and [FpsmaxMemCleaner]::EmptyWorkingSet($h)) {
-          $trimmed++
-          $p.Refresh()
-          $diff = $wsBefore - $p.WorkingSet64
-          if ($diff -gt 0) { $deltaWs += $diff }
-        }
-      } catch {}
-    }
-
-    $standbyPurged = $false
-    $standbyFreedBytes = 0L
-    if (${admin.isAdmin ? '$true' : '$false'}) {
-      try {
-        $osBefore = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-        $freeBeforeKb = if ($osBefore) { [int64]$osBefore.FreePhysicalMemory } else { 0L }
-        $standbyPurged = [FpsmaxMemCleaner]::PurgeStandbyList()
-        if ($standbyPurged) {
-          Start-Sleep -Milliseconds 150
-          $osAfter = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-          $freeAfterKb = if ($osAfter) { [int64]$osAfter.FreePhysicalMemory } else { $freeBeforeKb }
-          $diffKb = $freeAfterKb - $freeBeforeKb
-          if ($diffKb -gt 0) { $standbyFreedBytes = $diffKb * 1024L }
-        }
-      } catch {}
-    }
-
-    @{
-      trimmed = $trimmed
-      deltaWs = $deltaWs
-      standbyPurged = $standbyPurged
-      standbyFreedBytes = $standbyFreedBytes
-    } | ConvertTo-Json -Compress
-  `;
-
-  const res = await runPowerShell(script, 15000);
+  const res = await engine.call<{
+    trimmed: number;
+    freedBytes: number;
+    standbyFreedBytes: number | null;
+  }>('boost_ram', { skip: process.pid, protected: [...PROTECTED_PROCESSES] });
   // Brief settle for Windows memory manager counters
   await new Promise((r) => setTimeout(r, 200));
   const afterUsedBytes = Math.max(0, os.totalmem() - os.freemem());
 
-  let processesTrimmed = 0;
-  let deltaWs = 0;
-  let standbyPurged = false;
-  let standbyFreedBytes = 0;
-
-  if (res.ok && res.stdout) {
-    try {
-      const parsed = JSON.parse(res.stdout) as {
-        trimmed?: number;
-        deltaWs?: number;
-        standbyPurged?: boolean;
-        standbyFreedBytes?: number;
-      };
-      processesTrimmed = Number(parsed.trimmed) || 0;
-      deltaWs = Math.max(0, Number(parsed.deltaWs) || 0);
-      standbyPurged = Boolean(parsed.standbyPurged);
-      standbyFreedBytes = Math.max(0, Number(parsed.standbyFreedBytes) || 0);
-    } catch {
-      // Ignore
-    }
-  }
+  const processesTrimmed = res.trimmed;
+  const deltaWs = res.freedBytes;
+  const standbyPurged = res.standbyFreedBytes !== null;
+  const standbyFreedBytes = res.standbyFreedBytes ?? 0;
 
   const workingSetFreedMb = Math.round(deltaWs / (1024 * 1024));
   const standbyFreedMb = Math.round(standbyFreedBytes / (1024 * 1024));
@@ -1682,7 +1296,6 @@ export async function boostRam(): Promise<RamBoostResult> {
     details: message,
   }).catch(() => {});
 
-  processesCache = null;
   return {
     success: true,
     beforeUsedBytes,
@@ -1717,56 +1330,19 @@ export async function getManagedServices(): Promise<WindowsServiceInfo[]> {
 }
 
 async function fetchManagedServicesInternal(): Promise<WindowsServiceInfo[]> {
-  const filterExpr = MANAGED_SERVICES_CATALOG.map(
-    (s) => `Name='${escapePsSingle(s.name)}'`
-  ).join(' OR ');
-  const script = `
-    $map = @{}
-    $svcs = @(Get-CimInstance Win32_Service -Filter "${filterExpr}" -Property Name,State,StartMode -ErrorAction SilentlyContinue)
-    foreach ($svc in $svcs) {
-      if ($svc -and $svc.Name) {
-        $map[[string]$svc.Name] = @{
-          status = [string]$svc.State
-          startType = [string]$svc.StartMode
-        }
-      }
-    }
-    $map | ConvertTo-Json -Depth 3 -Compress
-  `;
+  const states = await engine
+    .call<Record<string, Pick<WindowsServiceInfo, 'status' | 'startType'>>>('services', {
+      names: MANAGED_SERVICES_CATALOG.map((s) => s.name),
+    })
+    .catch(() => null);
 
-  const res = await runPowerShell(script, 10000);
-  let stateMap: Record<string, { status?: string; startType?: string }> = {};
-  if (res.ok && res.stdout) {
-    try {
-      stateMap = JSON.parse(res.stdout) as Record<
-        string,
-        { status?: string; startType?: string }
-      >;
-    } catch {
-      stateMap = {};
-    }
-  }
+  const result = MANAGED_SERVICES_CATALOG.map((svc) => ({
+    ...svc,
+    status: states?.[svc.name]?.status ?? 'Unknown',
+    startType: states?.[svc.name]?.startType ?? 'Unknown',
+  }));
 
-  const result = MANAGED_SERVICES_CATALOG.map((svc) => {
-    const info = stateMap[svc.name];
-    let status: WindowsServiceInfo['status'] = 'Unknown';
-    if (info?.status === 'Running') status = 'Running';
-    else if (info?.status === 'Stopped') status = 'Stopped';
-    else if (info?.status === 'Paused') status = 'Paused';
-
-    let startType: ServiceStartType = 'Unknown';
-    if (info?.startType === 'Auto' || info?.startType === 'Automatic') startType = 'Automatic';
-    else if (info?.startType === 'Manual') startType = 'Manual';
-    else if (info?.startType === 'Disabled') startType = 'Disabled';
-
-    return {
-      ...svc,
-      status,
-      startType,
-    };
-  });
-
-  servicesCache = { data: result, at: Date.now() };
+  if (states) servicesCache = { data: result, at: Date.now() };
   return result;
 }
 
@@ -1885,32 +1461,14 @@ export async function getDebloatApps(): Promise<DebloatAppInfo[]> {
 }
 
 async function fetchDebloatAppsInternal(): Promise<DebloatAppInfo[]> {
-  const script = `
-    $pkgs = @(Get-AppxPackage -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
-    $pkgs | ConvertTo-Json -Compress
-  `;
-  const res = await runPowerShell(script, 12000);
-  const installedSet = new Set<string>();
-
-  if (res.ok && res.stdout) {
-    try {
-      const raw = JSON.parse(res.stdout) as unknown;
-      const list = Array.isArray(raw) ? raw : [raw];
-      for (const pkg of list) {
-        if (typeof pkg === 'string') {
-          installedSet.add(pkg.toLowerCase());
-        }
-      }
-    } catch {
-      // Ignore
-    }
-  }
+  const packages = await engine.call<string[]>('packages').catch(() => null);
+  const installedSet = new Set(packages?.map((name) => name.toLowerCase()));
 
   const result = DEBLOAT_APPS_CATALOG.map((appDef) => ({
     ...appDef,
     installed: installedSet.has(appDef.packageName.toLowerCase()),
   }));
-  debloatCache = { data: result, at: Date.now() };
+  if (packages) debloatCache = { data: result, at: Date.now() };
   return result;
 }
 
@@ -2035,55 +1593,14 @@ export async function getTelemetryTasks(): Promise<TelemetryTaskItem[]> {
 }
 
 async function fetchTelemetryTasksInternal(): Promise<TelemetryTaskItem[]> {
-  const pathsPs = TELEMETRY_TASKS_CATALOG.map((t) => `'${escapePsSingle(t.path)}'`).join(',');
-
-  // Fast COM Schedule.Service lookup instead of slow per-task CIM Get-ScheduledTask
-  const script = `
-    $map = @{}
-    try {
-      $sched = New-Object -ComObject Schedule.Service
-      $sched.Connect()
-      foreach ($full in @(${pathsPs})) {
-        $idx = $full.LastIndexOf('\\')
-        if ($idx -gt 0) {
-          $dir = $full.Substring(0, $idx)
-          $tn = $full.Substring($idx + 1)
-          try {
-            $t = $sched.GetFolder($dir).GetTask($tn)
-            if (-not $t.Enabled) { $map[$full] = 'Disabled' }
-            elseif ($t.State -eq 4) { $map[$full] = 'Running' }
-            else { $map[$full] = 'Ready' }
-          } catch {
-            $map[$full] = 'NotFound'
-          }
-        }
-      }
-    } catch {}
-    $map | ConvertTo-Json -Depth 2 -Compress
-  `;
-
-  const res = await runPowerShell(script, 12000);
-  let stateMap: Record<string, string> = {};
-  if (res.ok && res.stdout) {
-    try {
-      stateMap = JSON.parse(res.stdout) as Record<string, string>;
-    } catch {
-      stateMap = {};
-    }
-  }
+  const states = await engine
+    .call<Record<string, TelemetryTaskItem['state']>>('task_states', {
+      paths: TELEMETRY_TASKS_CATALOG.map((t) => t.path),
+    })
+    .catch(() => null);
 
   const result = TELEMETRY_TASKS_CATALOG.map((task) => {
-    const rawState = stateMap[task.path] ?? 'Unknown';
-    let state: TelemetryTaskItem['state'] = 'Unknown';
-    if (
-      rawState === 'Ready' ||
-      rawState === 'Running' ||
-      rawState === 'Disabled' ||
-      rawState === 'NotFound'
-    ) {
-      state = rawState;
-    }
-
+    const state = states?.[task.path] ?? 'Unknown';
     return {
       path: task.path,
       name: task.name,
@@ -2093,7 +1610,7 @@ async function fetchTelemetryTasksInternal(): Promise<TelemetryTaskItem[]> {
     };
   });
 
-  telemetryTasksCache = { data: result, at: Date.now() };
+  if (states) telemetryTasksCache = { data: result, at: Date.now() };
   return result;
 }
 

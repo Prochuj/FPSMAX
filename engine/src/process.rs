@@ -1,20 +1,31 @@
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LUID, STATUS_INFO_LENGTH_MISMATCH, WAIT_OBJECT_0};
+use windows::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_PROF_SINGLE_PROCESS_NAME,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_ACCESS_RIGHTS,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-    PROCESS_SUSPEND_RESUME, SetPriorityClass, SetProcessDefaultCpuSets,
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess,
+    OpenProcessToken, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, PROCESS_SET_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, SetPriorityClass, SetProcessDefaultCpuSets,
+    TerminateProcess, WaitForSingleObject,
 };
+use windows::Win32::System::WindowsProgramming::{SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, s, w};
+use windows::core::{BOOL, PWSTR, s, w};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Proc {
@@ -64,8 +75,151 @@ pub fn list() -> Vec<Proc> {
     out
 }
 
-/// Programs with a visible window: what a user could mean by "measure this".
-pub fn windows() -> Vec<Window> {
+/// One row of the process manager.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    pub name: String,
+    pub pid: u32,
+    pub title: String,
+    pub cpu_percent: f64,
+    pub memory_bytes: u64,
+    pub priority: &'static str,
+    pub suspended: bool,
+    pub path: String,
+}
+
+struct Raw {
+    detail: Detail,
+    /// Tells a process from a later one that got the same PID.
+    created: i64,
+    /// Kernel + user time in 100 ns units.
+    busy: i64,
+}
+
+/// CPU use is a difference between two readings, so the last one is kept.
+pub struct Sample {
+    at: Instant,
+    seen: HashMap<u32, (i64, i64, String)>,
+}
+
+const MIN_SAMPLE: Duration = Duration::from_millis(200);
+const MAX_SAMPLE: Duration = Duration::from_secs(10);
+
+fn priority_name(base: i32) -> &'static str {
+    match base {
+        ..=4 => "Idle",
+        5..=7 => "BelowNormal",
+        8 => "Normal",
+        9..=12 => "AboveNormal",
+        13..=15 => "High",
+        _ => "RealTime",
+    }
+}
+
+/// Everything except path and title comes from this single call, also for processes we may not open.
+fn snapshot() -> Result<Vec<Raw>, String> {
+    let mut buf = vec![0u64; 64 << 10];
+    let mut len = 0u32;
+    loop {
+        let size = (buf.len() * 8) as u32;
+        let status = unsafe { NtQuerySystemInformation(SystemProcessInformation, buf.as_mut_ptr().cast(), size, &mut len) };
+        if status == STATUS_INFO_LENGTH_MISMATCH {
+            // Processes may start between the calls, so leave some room
+            buf = vec![0u64; len.max(size) as usize / 8 + (8 << 10)];
+        } else if status.is_err() {
+            return Err(format!("NtQuerySystemInformation {:#x}", status.0));
+        } else {
+            break;
+        }
+    }
+    let (base, mut at, mut out) = (buf.as_ptr().cast::<u8>(), 0usize, Vec::new());
+    loop {
+        // SAFETY: the kernel filled `buf` with a chain of 8-byte aligned entries, each followed by its threads
+        let (p, threads) = unsafe {
+            let p = &*base.add(at).cast::<SYSTEM_PROCESS_INFORMATION>();
+            let first = base.add(at + size_of::<SYSTEM_PROCESS_INFORMATION>()).cast::<SYSTEM_THREAD_INFORMATION>();
+            (p, std::slice::from_raw_parts(first, p.NumberOfThreads as usize))
+        };
+        let pid = p.UniqueProcessId.0 as usize as u32;
+        if pid > 0 {
+            // Undocumented part of the structure: create, user and kernel time
+            let time = |i: usize| i64::from_ne_bytes(p.Reserved1[i..i + 8].try_into().unwrap());
+            let name = if p.ImageName.Buffer.is_null() {
+                String::new()
+            } else {
+                let chars = p.ImageName.Length as usize / 2;
+                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p.ImageName.Buffer.0, chars) })
+            };
+            out.push(Raw {
+                detail: Detail {
+                    name,
+                    pid,
+                    title: String::new(),
+                    cpu_percent: 0.0,
+                    memory_bytes: p.WorkingSetSize as u64,
+                    priority: priority_name(p.BasePriority),
+                    // State 5 is Waiting, reason 5 is Suspended
+                    suspended: !threads.is_empty() && threads.iter().all(|t| t.ThreadState == 5 && t.WaitReason == 5),
+                    path: String::new(),
+                },
+                created: time(24),
+                busy: time(32) + time(40),
+            });
+        }
+        if p.NextEntryOffset == 0 {
+            return Ok(out);
+        }
+        at += p.NextEntryOffset as usize;
+    }
+}
+
+fn image_path(pid: u32) -> String {
+    let Ok(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return String::new() };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) };
+    if ok.is_ok() { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() }
+}
+
+fn sample(mut raw: Vec<Raw>, last: Option<&Sample>) -> (Vec<Detail>, Sample) {
+    let at = Instant::now();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    let mut seen = HashMap::with_capacity(raw.len());
+    for r in &mut raw {
+        let known = last.and_then(|l| Some((l, l.seen.get(&r.detail.pid).filter(|k| k.0 == r.created)?)));
+        r.detail.path = match known {
+            Some((l, (_, busy, path))) => {
+                let spent = (r.busy - busy) as f64 / 1e7 / (at - l.at).as_secs_f64().max(0.001);
+                r.detail.cpu_percent = (spent / threads * 1000.0).round().clamp(0.0, 1000.0) / 10.0;
+                path.clone()
+            }
+            None => image_path(r.detail.pid),
+        };
+        seen.insert(r.detail.pid, (r.created, r.busy, r.detail.path.clone()));
+    }
+    (raw.into_iter().map(|r| r.detail).collect(), Sample { at, seen })
+}
+
+/// Every process with its load since the previous call. Only the first call has to wait for a second reading.
+pub fn details(last: &mut Option<Sample>) -> Result<Vec<Detail>, String> {
+    if last.as_ref().is_none_or(|l| l.at.elapsed() > MAX_SAMPLE) {
+        *last = Some(sample(snapshot()?, None).1);
+    }
+    if let Some(l) = last {
+        std::thread::sleep(MIN_SAMPLE.saturating_sub(l.at.elapsed()));
+    }
+    let (mut out, now) = sample(snapshot()?, last.as_ref());
+    *last = Some(now);
+    let titles: HashMap<u32, String> = titled().into_iter().map(|(pid, title, _)| (pid, title)).collect();
+    for p in &mut out {
+        p.title = titles.get(&p.pid).cloned().unwrap_or_default();
+    }
+    Ok(out)
+}
+
+/// (pid, title, is in front) for each process with a visible titled window.
+fn titled() -> Vec<(u32, String, bool)> {
     unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
         unsafe {
             let out = &mut *(out.0 as *mut Vec<(u32, String, bool)>);
@@ -88,8 +242,13 @@ pub fn windows() -> Vec<Window> {
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize));
     }
-    let procs = list();
     found
+}
+
+/// Programs with a visible window: what a user could mean by "measure this".
+pub fn windows() -> Vec<Window> {
+    let procs = list();
+    titled()
         .into_iter()
         .filter_map(|(pid, title, foreground)| {
             let name = procs.iter().find(|p| p.pid == pid)?.name.clone();
@@ -146,9 +305,60 @@ pub fn resume(wanted: &[Proc]) -> (Vec<Proc>, Vec<Proc>) {
     still_there(wanted).into_iter().partition(|p| call_nt(p, s!("NtResumeProcess")))
 }
 
-/// Pages out idle memory of big background programs. `protected` holds lowercase names without ".exe".
-pub fn trim(skip_pid: u32, protected: &[String]) -> u32 {
-    let mut n = 0;
+#[derive(Serialize)]
+pub struct Failed {
+    name: String,
+    pid: u32,
+    error: String,
+}
+
+/// Returns (ended, alive but refused). Processes that were already gone are in neither list.
+pub fn kill(wanted: &[Proc]) -> (Vec<Proc>, Vec<Failed>) {
+    // Open all first: ending a parent often takes its children along
+    let open: Vec<_> = still_there(wanted)
+        .into_iter()
+        .filter(|p| p.pid != std::process::id())
+        .map(|p| {
+            let h = open(p.pid, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
+            (p, h)
+        })
+        .collect();
+    let asked: Vec<_> = open
+        .into_iter()
+        .map(|(p, h)| {
+            let r = h.and_then(|h| match unsafe { TerminateProcess(h.0, 1) } {
+                Err(e) if unsafe { WaitForSingleObject(h.0, 0) } != WAIT_OBJECT_0 => Err(e.message().to_string()),
+                _ => Ok(h),
+            });
+            (p, r)
+        })
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let (mut ended, mut failed) = (Vec::new(), Vec::new());
+    for (p, r) in asked {
+        match r {
+            Ok(h) => {
+                // So that the next listing no longer shows it
+                let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+                unsafe { WaitForSingleObject(h.0, left) };
+                ended.push(p);
+            }
+            Err(error) => failed.push(Failed { name: p.name, pid: p.pid, error }),
+        }
+    }
+    (ended, failed)
+}
+
+fn working_set(h: &Handle) -> Option<usize> {
+    let mut m = PROCESS_MEMORY_COUNTERS::default();
+    unsafe { GetProcessMemoryInfo(h.0, &mut m, size_of::<PROCESS_MEMORY_COUNTERS>() as u32) }.ok()?;
+    Some(m.WorkingSetSize)
+}
+
+/// Pages out idle memory of programs above `min_bytes`. `protected` holds lowercase names without ".exe".
+/// Returns how many were trimmed and the bytes that left their working sets.
+pub fn trim(skip_pid: u32, protected: &[String], min_bytes: usize) -> (u32, u64) {
+    let (mut n, mut freed) = (0, 0);
     for p in list() {
         let base = p.name.to_lowercase();
         let base = base.strip_suffix(".exe").unwrap_or(&base);
@@ -156,15 +366,46 @@ pub fn trim(skip_pid: u32, protected: &[String]) -> u32 {
             continue;
         }
         let Ok(h) = open(p.pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA) else { continue };
-        unsafe {
-            let mut m = PROCESS_MEMORY_COUNTERS::default();
-            let ok = GetProcessMemoryInfo(h.0, &mut m, size_of::<PROCESS_MEMORY_COUNTERS>() as u32).is_ok();
-            if ok && m.WorkingSetSize > 40 << 20 && EmptyWorkingSet(h.0).is_ok() {
-                n += 1;
-            }
+        let Some(before) = working_set(&h).filter(|b| *b > min_bytes) else { continue };
+        if unsafe { EmptyWorkingSet(h.0) }.is_ok() {
+            n += 1;
+            freed += before.saturating_sub(working_set(&h).unwrap_or(before)) as u64;
         }
     }
-    n
+    (n, freed)
+}
+
+fn free_memory() -> u64 {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() { m.ullAvailPhys } else { 0 }
+}
+
+/// Drops the cached file pages Windows keeps in the standby list. None without administrator rights.
+pub fn purge_standby() -> Option<u64> {
+    type Set = unsafe extern "system" fn(u32, *const u32, u32) -> i32;
+    const MEMORY_LIST: u32 = 80;
+    const PURGE_STANDBY: u32 = 4;
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).ok()?;
+        let token = Handle(token);
+        let mut luid = LUID::default();
+        LookupPrivilegeValueW(None, SE_PROF_SINGLE_PROCESS_NAME, &mut luid).ok()?;
+        let wanted = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
+        };
+        AdjustTokenPrivileges(token.0, false, Some(&wanted), 0, None, None).ok()?;
+        let f = GetProcAddress(GetModuleHandleW(w!("ntdll.dll")).ok()?, s!("NtSetSystemInformation"))?;
+        let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f);
+        let before = free_memory();
+        // Without the privilege this is where it is refused
+        if set(MEMORY_LIST, &PURGE_STANDBY, 4) < 0 {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(150)); // the counters lag behind
+        Some(free_memory().saturating_sub(before))
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +426,34 @@ mod tests {
         set_cpu_sets(me.pid, &[]).unwrap();
         child.kill().unwrap();
         assert!(set_priority(4, "high").is_err());
+    }
+
+    #[test]
+    fn lists_load_state_and_path_then_kills_only_the_named_process() {
+        let exe = format!("{}\\System32\\ping.exe", std::env::var("SystemRoot").unwrap());
+        let mut child = Command::new(exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let me = Proc { name: "ping.exe".into(), pid: child.id() };
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let spin = std::thread::spawn(move || while !flag.load(std::sync::atomic::Ordering::Relaxed) {});
+
+        let mut last = None;
+        set_priority(me.pid, "above_normal").unwrap();
+        assert_eq!(suspend(std::slice::from_ref(&me)).len(), 1);
+        let all = details(&mut last).unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        spin.join().unwrap();
+
+        let ping = all.iter().find(|p| p.pid == me.pid).unwrap();
+        assert!(ping.suspended && ping.priority == "AboveNormal" && ping.memory_bytes > 0);
+        assert!(ping.path.to_lowercase().ends_with("ping.exe"));
+        let own = all.iter().find(|p| p.pid == std::process::id()).unwrap();
+        assert!(own.cpu_percent > 0.0 && !own.suspended);
+        assert!(all.iter().all(|p| p.pid > 0 && (0.0..=100.0).contains(&p.cpu_percent)));
+
+        let reused = Proc { name: "other.exe".into(), pid: me.pid };
+        assert!(kill(&[reused]).0.is_empty());
+        assert_eq!(kill(std::slice::from_ref(&me)).0.len(), 1);
+        assert!(child.try_wait().unwrap().is_some());
     }
 }

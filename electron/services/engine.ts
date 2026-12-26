@@ -76,7 +76,11 @@ function emit(event: string, payload: Record<string, unknown>): void {
 export const engine = {
   call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     if (closing) return Promise.reject(new Error('FPSMAX się zamyka.'));
-    child ??= start();
+    try {
+      child ??= start();
+    } catch (err) {
+      return Promise.reject(err as Error); // callers only handle rejections
+    }
     const id = ++nextId;
     const proc = child;
     return new Promise<T>((resolve, reject) => {
