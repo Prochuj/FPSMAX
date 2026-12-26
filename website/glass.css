@@ -43,7 +43,7 @@ body[data-boost]::after { opacity: 1; }
 
 /* ---- panels ---- */
 .glass, .mode, .preset, .games, .shotframe, .mem, .range, .boost, .steps li,
-#pytania .faq > .faq__item, #cofanie .fill, #funkcje .mo-pc__visuals, #funkcje:not(.is-live) .mo-pc__visual {
+#pytania .faq > .faq__item, .log__item, #cofanie .fill, #funkcje .mo-pc__visuals, #funkcje:not(.is-live) .mo-pc__visual {
   background: var(--glass); border: 1px solid var(--edge); border-radius: var(--r-lg); box-shadow: var(--glass-shadow);
 }
 
@@ -160,11 +160,23 @@ main > section#funkcje.is-live > .wrap.mo-pc__grid { flex: none; height: 100svh;
 #pytania .faq > .faq__item { border: 1px solid var(--edge); border-radius: var(--r-lg); padding: 32px; min-height: 250px; }
 #pytania .faq > .faq__item h3 { font-size: 26px; letter-spacing: -.01em; }
 #pytania .faq > .faq__item p { font-size: 18px; color: #c8d1e4; }
+/* ---- changelog ---- */
+.log { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.log__item { padding: 32px; }
+.log__item h3 { margin: 0; font: 600 26px/1.15 var(--font-display); letter-spacing: -.01em; }
+.log__date { margin: 6px 0 20px; font-size: 16px; color: #c8d1e4; }
+.log ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; font-size: 17px; line-height: 1.45; color: #c8d1e4; }
+.log b { font-weight: 600; color: var(--p-ink); }
+@media (max-width: 1023px) { .log { grid-template-columns: 1fr; } }
+@media (max-width: 639px) { .log__item { padding: 20px; } .log__item h3 { font-size: 21px; } .log ul { font-size: 16px; } }
+
 .field { background: none; }
 .closing { background: radial-gradient(75% 60% at 50% 105%, rgba(var(--rgb), .55), transparent 75%); }
 .close__word { color: var(--p-accent); filter: drop-shadow(0 0 40px rgba(var(--rgb), .55)); }
 .toast { border: 1px solid var(--edge-strong); background: #0a1020; color: var(--p-ink); box-shadow: 0 24px 56px -16px rgb(0 0 0 / .7); }
 
+/* nine links and the button on the narrowest desktop */
+@media (min-width: 1024px) and (max-width: 1099px) { .nav .nav__bar { gap: 14px; } .nav .nav__link { padding-inline: 6px; } }
 @media (max-width: 1279px) { .dk { grid-template-columns: 1fr auto; } .dk__note { display: none; } }
 @media (min-width: 640px) and (max-width: 1023px) {
   .boost { min-height: 260px; } .dk__i { width: 60px; }
