@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FPSMAX",
+  "version": "../package.json",
+  "identifier": "pl.fpsmax.optimizer",
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../dist",
+    "beforeDevCommand": "npm run dev:renderer",
+    "beforeBuildCommand": "npm run build:renderer"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src": "https://fonts.gstatic.com",
+        "img-src": "'self' data:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "FPSMAX",
+    "homepage": "https://github.com/Prochuj/FPSMAX",
+    "icon": ["../assets/icon.png", "../assets/icon.ico"],
+    "resources": {
+      "../vendor/presentmon/PresentMon.exe": "PresentMon.exe",
+      "../vendor/presentmon/LICENSE.txt": "PresentMon-LICENSE.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["Polish"],
+        "installerIcon": "../assets/icon.ico",
+        "installerHooks": "installer.nsh"
+      }
+    }
+  }
+}

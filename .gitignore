@@ -1,8 +1,8 @@
 node_modules/
 dist/
-dist-electron/
 release/
-engine/target/
+src-tauri/target/
+src-tauri/gen/
 .firebase/
 website/.taste-skill/
 website/download/

@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { test } from 'node:test';
-import { sandbox } from './stub-electron';
-import { getAutoBoostStatus } from '../electron/services/game-booster';
-import { overlayRows } from '../electron/services/overlay';
 import { compareRuns } from '../src/shared/fps-compare';
-import { DEFAULT_OVERLAY_CONFIG } from '../src/lib/overlay-defaults';
-import type { FpsSummary, SystemTelemetry } from '../src/shared/types';
+import type { FpsSummary } from '../src/shared/types';
 
 const runs = (...fps: number[]): FpsSummary[] =>
   fps.map((avgFps) => ({
@@ -35,29 +29,4 @@ test('higher average with worse 1% low is mixed', () => {
 
 test('no verdict before both sides have enough runs', () => {
   assert.equal(compareRuns(runs(100, 101, 99), runs(110, 111)), null);
-});
-
-test('overlay shows only the chosen sensors and flags a hot GPU', () => {
-  const telemetry = {
-    cpuPercent: 41.6, ramPercent: 50, pingMs: null,
-    gpus: [{ utilizationPercent: null, temperatureC: 88 }],
-  } as unknown as SystemTelemetry;
-  const cfg = { ...DEFAULT_OVERLAY_CONFIG, showCpu: true, showGpu: true, showRam: false, showPing: true, showClock: false };
-  assert.deepEqual(overlayRows(cfg, telemetry), [
-    { label: 'GPU', value: '88°C', tone: 'bad' },
-    { label: 'CPU', value: '42%' },
-    { label: 'Ping', value: '–', tone: undefined },
-  ]);
-});
-
-test('1.x default that disabled CPU 0 is dropped, other settings stay', async () => {
-  const dir = path.join(sandbox, 'APPDATA', 'FPSMAX');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, 'autoboost-config.json'),
-    JSON.stringify({ enabled: false, cpuAffinityProfile: 'no-cpu0', delaySeconds: 7 })
-  );
-  const { config } = await getAutoBoostStatus();
-  assert.equal(config.cpuAffinityProfile, 'default');
-  assert.equal(config.delaySeconds, 7);
 });

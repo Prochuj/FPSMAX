@@ -8,12 +8,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- media swap: a slow or missing network must not delay the first paint -->
     <link
+      id="fonts"
       href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
       media="print"
-      onload="this.media='all'"
     />
     <script>
+      document.getElementById('fonts').onload = (e) => { e.target.media = 'all'; };
       try {
         var savedTheme = localStorage.getItem('fpsmax-theme');
         if (savedTheme) document.documentElement.dataset.theme = savedTheme;
@@ -23,8 +24,8 @@
   <body class="text-zinc-100 antialiased overflow-hidden">
     <div id="root"></div>
     <script>
-      // Read by electron/main.ts, which shows the window once the startup splash (public/splash.html) is done.
-      addEventListener('fpsmax:ready', () => { document.documentElement.dataset.ready = '1'; }, { once: true });
+      // Tells src-tauri/src/app.rs, which shows the window once the startup splash (public/splash.html) is done.
+      addEventListener('fpsmax:ready', () => window.__TAURI_INTERNALS__?.invoke('signal', { step: 'ready' }), { once: true });
       // The app's parts slide into place as the splash fades. Web Animations, so the reduced-motion CSS reset
       // does not cancel it: the user switches the startup animation in Settings.
       window.enterApp = () => {

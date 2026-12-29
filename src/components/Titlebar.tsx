@@ -47,13 +47,13 @@ export const Titlebar = memo(function Titlebar({
 }: TitlebarProps) {
   const update = useUpdateState();
   return (
-    <header className="app-drag grid h-16 shrink-0 grid-cols-[1fr_minmax(0,480px)_1fr] items-center gap-4 px-5">
+    <header data-tauri-drag-region="deep" className="grid h-16 shrink-0 grid-cols-[1fr_minmax(0,480px)_1fr] items-center gap-4 px-5">
       <div className="flex items-center">
         {!isAdmin && (
           <button
             type="button"
             onClick={onRequestAdmin}
-            className="app-no-drag inline-flex h-9 items-center gap-2 rounded-full bg-amber-500/15 px-4 text-[13px] font-medium text-amber-200 transition-colors duration-150 hover:bg-amber-500/25"
+            className="inline-flex h-9 items-center gap-2 rounded-full bg-amber-500/15 px-4 text-[13px] font-medium text-amber-200 transition-colors duration-150 hover:bg-amber-500/25"
             title="Uruchom ponownie z pełnymi uprawnieniami Administratora"
           >
             <ShieldAlert className="h-4 w-4" />
@@ -66,7 +66,7 @@ export const Titlebar = memo(function Titlebar({
         type="button"
         onClick={onOpenPalette}
         title="Otwórz szybkie wyszukiwanie (Ctrl+K)"
-        className="app-no-drag flex h-10 w-full items-center gap-3 rounded-xl border border-[var(--border-strong)] bg-black/25 px-4 text-sm text-[var(--text-secondary)] transition-colors duration-150 hover:bg-black/35 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]"
+        className="flex h-10 w-full items-center gap-3 rounded-xl border border-[var(--border-strong)] bg-black/25 px-4 text-sm text-[var(--text-secondary)] transition-colors duration-150 hover:bg-black/35 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(var(--accent-rgb),0.6)]"
       >
         <Search className="h-4 w-4 shrink-0" />
         <span className="flex-1 truncate text-left">Szukaj funkcji, optymalizacji lub motywu</span>
@@ -79,13 +79,13 @@ export const Titlebar = memo(function Titlebar({
             type="button"
             onClick={() => void window.fpsmax.installUpdate()}
             title={`Zamknij, zainstaluj wersję ${update.version} i uruchom ponownie`}
-            className="app-no-drag cta mr-2 rounded-lg inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-semibold"
+            className="cta mr-2 rounded-lg inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-semibold"
           >
             <Download className="h-4 w-4" />
             <span>Zaktualizuj do {update.version}</span>
           </button>
         )}
-        <div className="app-no-drag flex items-center gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-white/[0.06] p-[3px]">
+        <div className="flex items-center gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-white/[0.06] p-[3px]">
           <button type="button" onClick={onMinimize} aria-label="Minimalizuj" title="Minimalizuj" className={cn(CONTROL, CONTROL_ACCENT)}>
             <Glyph>
               <path d="M4.5 4.5L8 8L11.5 4.5" className={cn(GLYPH_PART, 'group-hover/control:translate-y-[1.5px]')} />

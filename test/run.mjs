@@ -1,4 +1,4 @@
-// Bundles the real services against stubs: nothing here can reach the registry, processes or user files.
+// Tests of the logic shared by the pages; the services have theirs in src-tauri.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,15 +15,8 @@ buildSync({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  alias: {
-    electron: path.join(here, 'stub-electron.ts'),
-    'node:child_process': path.join(here, 'stub-child-process.ts'),
-  },
   logLevel: 'error',
 });
-const run = spawnSync(process.execPath, ['--test', ...files.map((f) => path.join(out, f.replace('.ts', '.cjs')))], {
-  stdio: 'inherit',
-  env: { ...process.env, FPSMAX_TEST_DIR: out },
-});
+const run = spawnSync(process.execPath, ['--test', ...files.map((f) => path.join(out, f.replace('.ts', '.cjs')))], { stdio: 'inherit' });
 fs.rmSync(out, { recursive: true, force: true });
 process.exit(run.status ?? 1);

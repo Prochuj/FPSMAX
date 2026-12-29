@@ -2,7 +2,7 @@
 <!-- Startup splash: a transparent window laid over the main window's bounds.
      A glass card shows the brand mark inside a filling rev counter, then opens up to the full bounds.
      Its ground is the app's own .ambient field (src/index.css), so the hand-over has no visible cut.
-     electron/main.ts passes the theme colours in the query and calls window.finish() and window.leave(). -->
+     src-tauri/src/app.rs passes the theme colours in the query and calls window.finish() and window.leave(). -->
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
@@ -109,6 +109,7 @@
 
     <script>
       const $ = (id) => document.getElementById(id);
+      const tell = (step) => window.__TAURI_INTERNALS__?.invoke('signal', { step });
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       for (const [name, value] of new URLSearchParams(location.search)) {
         if (/^#[0-9a-f]{6}$/i.test(value)) document.documentElement.style.setProperty(`--${name}`, value);
@@ -140,10 +141,13 @@
           { clipPath: ['inset(calc(50% - 180px) calc(50% - 180px) round 32px)', 'inset(0px 0px round 8px)'] },
           { duration: 620, easing: 'cubic-bezier(0.77, 0, 0.175, 1)', fill: 'forwards' }
         ).finished;
+        tell('finished');
       };
       window.leave = async () => {
         await $('splash').animate({ opacity: [1, 0] }, { duration: 260, easing: 'ease-out', fill: 'forwards' }).finished;
+        tell('left');
       };
+      tell('loaded');
     </script>
   </body>
 </html>
