@@ -1,4 +1,4 @@
-; Versions up to 2.2.0-beta.2 were built with Electron and registered under this key
+; Versions before 2.2.0 were built with Electron and registered under this key
 !define ELECTRON_KEY "aa090c3c-c1d3-5bab-a6c2-fd3db6cc419a"
 
 ; FPSMAX needs administrator rights, which the installer already has
